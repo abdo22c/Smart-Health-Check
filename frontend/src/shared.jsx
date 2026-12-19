@@ -6,6 +6,15 @@ import {
   CreditCard,
   Server,
   X,
+  ClipboardList,
+  BookOpen,
+  Mail,
+  FileCheck2,
+  ChartColumn,
+  Inbox,
+  ChevronRight,
+  ChevronLeft,
+  Search,
 } from "lucide-react";
 import { useEffect, useRef } from "react";
 
@@ -35,9 +44,9 @@ export const duration = (value) => {
       : Math.floor(sec / 3600) + " h " + (Math.floor(sec / 60) % 60) + " min";
 };
 export const statusNames = {
-  up: "En ligne",
-  slow: "Lent",
-  down: "Hors ligne",
+  up: "Opérationnel",
+  slow: "Dégradé",
+  down: "Indisponible",
   paused: "En pause",
   pending: "En attente",
   open: "En cours",
@@ -59,6 +68,11 @@ export function ServiceIcon({ service }) {
     auth: [ShieldCheck, "teal"],
     elearning: [GraduationCap, "orange"],
     paiement: [CreditCard, "pink"],
+    inscriptions: [ClipboardList, "blue"],
+    bibliotheque: [BookOpen, "teal"],
+    messagerie: [Mail, "violet"],
+    examens: [FileCheck2, "orange"],
+    resultats: [ChartColumn, "blue"],
   }[service?.demo && service.url?.split("//")[1]?.split(".")[0]] || [
     Server,
     "blue",
@@ -70,7 +84,12 @@ export function ServiceIcon({ service }) {
   );
 }
 export function Empty({ children = "Aucune donnée pour cette sélection." }) {
-  return <p className="text-center p-8 text-slate-500">{children}</p>;
+  return (
+    <div className="empty">
+      <Inbox size={26} />
+      <span>{children}</span>
+    </div>
+  );
 }
 export function Modal({ title, close, children }) {
   const ref = useRef();
@@ -83,7 +102,10 @@ export function Modal({ title, close, children }) {
     <dialog
       aria-label={title}
       ref={ref}
-      onCancel={close}
+      onCancel={(e) => {
+        e.preventDefault();
+        close();
+      }}
       onClick={(e) => {
         if (e.target === ref.current) close();
       }}
@@ -98,5 +120,96 @@ export function Modal({ title, close, children }) {
         {children}
       </div>
     </dialog>
+  );
+}
+export function PageButtons({ page, setPage, count, next }) {
+  return (
+    <div className="pages">
+      <button
+        className="secondary"
+        disabled={!page}
+        onClick={() => setPage(page - 1)}
+      >
+        <ChevronLeft />
+        Précédent
+      </button>
+      <span>
+        Page {page + 1}
+        {count ? " sur " + count : ""}
+      </span>
+      <button
+        className="secondary"
+        disabled={next === undefined ? page + 1 >= count : !next}
+        onClick={() => setPage(page + 1)}
+      >
+        Suivant
+        <ChevronRight />
+      </button>
+    </div>
+  );
+}
+export function SearchField({
+  value,
+  onChange,
+  placeholder = "Rechercher un service",
+}) {
+  return (
+    <div className="search">
+      <Search />
+      <input
+        type="search"
+        maxLength={150}
+        aria-label={placeholder}
+        placeholder={placeholder}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+      />
+    </div>
+  );
+}
+export function Table({ headers, children, empty }) {
+  return (
+    <div className="tablewrap">
+      <table>
+        <thead>
+          <tr>
+            {headers.map((h) => (
+              <th key={h}>{h}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>{children}</tbody>
+      </table>
+      {empty && <Empty />}
+    </div>
+  );
+}
+export function Brand() {
+  return (
+    <a href="/" className="brand">
+      <img src="/logo.svg" alt="" />
+      <span>Smart Health Check</span>
+    </a>
+  );
+}
+export function ServiceLink({ s, url = false }) {
+  return (
+    <a className="service" href={"#service/" + s.id}>
+      <ServiceIcon service={s} />
+      <span>
+        {s.name}
+        {url && <small title={s.url}>{s.url}</small>}
+      </span>
+    </a>
+  );
+}
+export function Skeleton() {
+  return (
+    <div role="status" aria-label="Chargement en cours" className="skeleton">
+      <div />
+      <div />
+      <div />
+      <div />
+    </div>
   );
 }

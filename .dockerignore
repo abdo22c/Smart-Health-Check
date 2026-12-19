@@ -14,3 +14,7 @@ data
 **/*.log
 backend/tests
 README.md
+tests
+**/.ruff_cache
+**/coverage
+**/test-results

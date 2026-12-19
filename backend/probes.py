@@ -52,7 +52,7 @@ def approved_url(value: str) -> httpx.URL:
     return url
 
 
-async def request_status(value: str):
+async def request_status(value: str, timeout=5):
     url = approved_url(value)
     records = await asyncio.get_running_loop().getaddrinfo(
         url.host, 443, type=socket.SOCK_STREAM
@@ -63,7 +63,7 @@ async def request_status(value: str):
     # Pin the connection to a validated IP, retaining Host and TLS verification.
     ip = min(addresses, key=lambda addr: addr.version)
     async with httpx.AsyncClient(
-        timeout=5, follow_redirects=False, trust_env=False
+        timeout=timeout, follow_redirects=False, trust_env=False
     ) as client:
         async with client.stream(
             "GET",
@@ -74,21 +74,21 @@ async def request_status(value: str):
             return response.status_code
 
 
-async def probe(url: str, targets: list[str]):
+async def probe(url: str, targets: list[str], timeout=5):
     start = time.perf_counter()
     code = None
     error = None
     try:
         if url not in targets:
             raise ValueError("Cible retirée de la liste autorisée")
-        async with asyncio.timeout(5):
-            code = await request_status(url)
+        async with asyncio.timeout(timeout):
+            code = await request_status(url, timeout)
         if 300 <= code < 400:
             error = f"Redirection refusée (HTTP {code})"
         elif not 200 <= code < 300:
             error = f"HTTP {code}"
     except (TimeoutError, httpx.TimeoutException):
-        error = "Délai de 5 s dépassé"
+        error = f"Délai de {timeout} s dépassé"
     except ValueError as exc:
         error = str(exc)
     except (httpx.HTTPError, OSError):

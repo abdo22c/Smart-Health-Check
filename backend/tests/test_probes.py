@@ -77,7 +77,7 @@ def test_redirect_never_followed(monkeypatch):
 
 
 def test_timeout(monkeypatch):
-    async def timeout(url):
+    async def timeout(url, seconds):
         raise httpx.ReadTimeout("timeout")
 
     monkeypatch.setattr(probes, "request_status", timeout)

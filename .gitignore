@@ -17,3 +17,7 @@ data/
 .vscode/
 .idea/
 .DS_Store
+test-results/
+playwright-report/
+*.pem
+*.key

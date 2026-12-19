@@ -1,7 +1,13 @@
+import { useState } from "react";
 import {
   Area,
   AreaChart,
+  Bar,
+  BarChart,
   CartesianGrid,
+  Cell,
+  Pie,
+  PieChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -9,341 +15,576 @@ import {
 } from "recharts";
 import {
   Activity,
-  AlertTriangle,
   ArrowRight,
+  ArrowDownRight,
+  ArrowUpRight,
   CheckCircle2,
   CircleAlert,
-  Clock3,
+  Timer,
   Server,
+  TriangleAlert,
+  Gauge,
+  Minus,
+  ShieldCheck,
 } from "lucide-react";
 import {
-  Badge,
   Empty,
-  ServiceIcon,
+  ServiceLink,
   duration,
-  ms,
   pct,
   shortTime,
+  date,
   statusNames,
 } from "./shared";
+import { useApp } from "./state";
 
-function Metric({ label, value, unit, icon: Icon, color, values, note }) {
-  const data = values.filter((v) => v != null);
-  const min = Math.min(...data),
-    max = Math.max(...data);
-  const points = data.map((v, i) => [
-    (i * 98) / (data.length - 1),
-    28 - (23 * (v - min)) / (max - min || 1),
-  ]);
-  const path = points
-    .map(([x, y], i) => (i === 0 ? "M0 " + y : "L" + x + " " + y))
+const metrics = [
+  [
+    "uptime",
+    "Disponibilité globale",
+    Activity,
+    "green",
+    "Moyenne des disponibilités de chaque service",
+  ],
+  [
+    "total",
+    "Services surveillés",
+    Server,
+    "blue",
+    "Nombre de services enregistrés",
+  ],
+  [
+    "average",
+    "Réponse moyenne",
+    Timer,
+    "violet",
+    "Durée moyenne de tous les contrôles",
+  ],
+  [
+    "open",
+    "Incidents actifs",
+    CircleAlert,
+    "red",
+    "Incidents ouverts à la fin de la période",
+  ],
+  [
+    "rate",
+    "Taux de réussite",
+    ShieldCheck,
+    "teal",
+    "Pourcentage des contrôles réussis, tous services confondus",
+  ],
+  [
+    "degraded",
+    "Services dégradés",
+    Gauge,
+    "orange",
+    "Services dont la dernière réponse est lente",
+  ],
+];
+const tone = {
+  up: "#10b981",
+  slow: "#f59e0b",
+  down: "#ef5357",
+  paused: "#94a3b8",
+  pending: "#8b80db",
+};
+function Spark({ values }) {
+  const vals = values.filter((x) => x != null);
+  if (vals.length < 2 || Math.max(...vals) === Math.min(...vals)) return null;
+  const min = Math.min(...vals),
+    range = Math.max(...vals) - min;
+  const path = vals
+    .map(
+      (v, i) =>
+        (i ? "L" : "M") +
+        (i * 96) / (vals.length - 1) +
+        " " +
+        (27 - (23 * (v - min)) / range),
+    )
     .join(" ");
   return (
-    <article className="card metric">
-      <div className="flex items-center gap-2.5">
-        <span className={"iconbox " + color}>
-          <Icon size={19} />
-        </span>
-        <h3>{label}</h3>
-      </div>
-      <div className="flex items-end justify-between gap-1 mt-3">
-        <strong>
-          {value}
-          <small>{unit}</small>
-        </strong>
-        {data.length > 1 && (
-          <svg
-            viewBox="0 0 100 36"
-            className={"spark " + color}
-            aria-hidden="true"
-          >
-            <defs>
-              <linearGradient id={color} x1="0" y1="0" x2="0" y2="1">
-                <stop stopColor="currentColor" stopOpacity=".20" />
-                <stop offset="1" stopColor="currentColor" stopOpacity=".01" />
-              </linearGradient>
-            </defs>
-            <path d={path + " L98 36 L0 36Z"} fill={"url(#" + color + ")"} />
-            <path
-              d={path}
-              stroke="currentColor"
-              strokeWidth="2"
-              strokeLinejoin="round"
-              fill="none"
-            />
-          </svg>
-        )}
-      </div>
-      <div className="note">{note}</div>
-    </article>
+    <svg className="spark" viewBox="0 0 96 30" aria-hidden="true">
+      <path d={path + " L96 30 H0Z"} fill="currentColor" opacity=".08" />
+      <path
+        d={path}
+        stroke="currentColor"
+        strokeWidth="2"
+        fill="none"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+function Metrics({ d }) {
+  return (
+    <div className="metrics">
+      {metrics.map(([key, label, Icon, color, description]) => {
+        const val = d[key],
+          percent = ["uptime", "rate"].includes(key);
+        const prev = d.previous?.[key];
+        const delta =
+          val == null || prev == null ? null : +(val - prev).toFixed(2);
+        const good = ["average", "open", "degraded"].includes(key)
+          ? delta < 0
+          : delta > 0;
+        const Trend =
+          delta === 0 ? Minus : delta > 0 ? ArrowUpRight : ArrowDownRight;
+        const field =
+          { total: "active", average: "ms", rate: "uptime" }[key] || key;
+        return (
+          <div className={"card metric " + color} key={key} title={description}>
+            <div className="flex items-center gap-2">
+              <span className="tint">
+                <Icon />
+              </span>
+              <h3>{label}</h3>
+            </div>
+            <div className="metric-value">
+              <strong>
+                {val == null
+                  ? "—"
+                  : val.toLocaleString("fr-FR", { maximumFractionDigits: 2 })}
+                {val != null && (
+                  <small>
+                    {percent ? " %" : key === "average" ? " ms" : ""}
+                  </small>
+                )}
+              </strong>
+              <Spark values={d.series.map((b) => b[field])} />
+            </div>
+            <div className="change" title="Écart avec la période précédente">
+              {delta === null ? (
+                "Comparaison indisponible"
+              ) : (
+                <>
+                  <b className={!delta ? "" : good ? "positive" : "negative"}>
+                    <Trend />
+                    {delta
+                      ? Math.abs(delta).toLocaleString("fr-FR") +
+                        (percent ? " pt" : key === "average" ? " ms" : "")
+                      : "Stable"}
+                  </b>
+                  <span>vs période préc.</span>
+                </>
+              )}
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 
-function ResponseChart({ series }) {
+const tick = (t, day) =>
+  day
+    ? new Date(t).toLocaleDateString("fr-FR", {
+        day: "numeric",
+        month: "short",
+      })
+    : shortTime(t);
+function ChartTip({ active, payload, label }) {
+  if (!active || !payload?.length) return null;
   return (
-    <article className="card panel">
-      <h2>
-        Temps de réponse <span className="subunit">(ms)</span>
-      </h2>
-      <div className="chart">
-        {!series.some((x) => x.ms != null) ? (
-          <Empty>Aucune mesure sur cette période.</Empty>
+    <div className="chart-tip">
+      <small>{date(label)}</small>
+      {payload.map((p) => (
+        <p key={p.name}>
+          <i style={{ background: p.color }} />
+          {p.name}{" "}
+          <b>
+            {p.value}
+            {p.unit}
+          </b>
+        </p>
+      ))}
+    </div>
+  );
+}
+export function TimeChart({ d, type = "response" }) {
+  const isLine = type === "response",
+    isChecks = type === "checks";
+  const titles = {
+    response: "Temps de réponse",
+    checks: "Résultats des contrôles",
+    incidents: "Incidents dans le temps",
+  };
+  const Graph = isLine ? AreaChart : BarChart;
+  const live = d.services.filter((s) => !s.paused && s.last >= d.start);
+  const latest = live.length
+    ? Math.round(live.reduce((n, s) => n + s.ms, 0) / live.length)
+    : null;
+  const data =
+    isLine && latest != null
+      ? [...d.series.slice(0, -1), { ...d.series.at(-1), ms: latest }]
+      : d.series;
+  const count = isChecks
+    ? d.checks
+    : d.series.reduce((n, row) => n + row.incidents, 0);
+  const long = d.time - d.start > 86400000;
+  return (
+    <section className="card panel chart-card">
+      <div className="panel-head">
+        <h2>{titles[type]}</h2>
+        {isLine ? (
+          <div className="legend">
+            <i className="blue-dot" />
+            Moyenne (ms)
+          </div>
         ) : (
-          <ResponsiveContainer width="100%" height="100%">
-            <AreaChart
-              data={series}
-              margin={{ top: 10, left: -14, right: 20, bottom: 0 }}
+          <span className="muted">
+            {count.toLocaleString("fr-FR")} au total
+          </span>
+        )}
+      </div>
+      <div className="chart">
+        {!d.checks && (!count || isLine) ? (
+          <Empty>Aucun contrôle sur cette période.</Empty>
+        ) : (
+          <ResponsiveContainer
+            width="100%"
+            height="100%"
+            minWidth={0}
+            initialDimension={{ width: 400, height: 190 }}
+          >
+            <Graph
+              data={data}
+              margin={{ top: 12, left: 0, right: 18, bottom: 0 }}
             >
               <defs>
-                <linearGradient id="area" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0" stopColor="#3b82f6" stopOpacity=".23" />
-                  <stop offset="1" stopColor="#3b82f6" stopOpacity=".015" />
+                <linearGradient id="areaFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop stopColor="#438cff" stopOpacity=".26" />
+                  <stop offset="1" stopColor="#438cff" stopOpacity=".02" />
                 </linearGradient>
               </defs>
               <CartesianGrid
                 vertical={false}
-                stroke="#e4e9f1"
+                stroke="var(--line)"
                 strokeDasharray="4 4"
               />
               <XAxis
+                tick={{ fill: "var(--muted)" }}
                 dataKey="time"
-                tickFormatter={shortTime}
-                ticks={[0, 12, 24, 36, 48, 59].map((i) => series[i].time)}
+                tickFormatter={(t) => tick(t, long)}
                 tickMargin={10}
+                minTickGap={26}
                 axisLine={false}
                 tickLine={false}
+                interval="preserveStartEnd"
               />
               <YAxis
-                width={53}
-                tickMargin={5}
+                tick={{ fill: "var(--muted)" }}
+                width={45}
+                tickMargin={7}
                 axisLine={false}
                 tickLine={false}
                 allowDecimals={false}
               />
               <Tooltip
-                labelFormatter={shortTime}
-                formatter={(v) => [ms(v), "Réponse"]}
-                contentStyle={{ borderRadius: 10, borderColor: "#e2e8f0" }}
-              />
-              <Area
-                type="monotone"
-                dataKey="ms"
-                stroke="#2563eb"
-                strokeWidth={2.5}
-                isAnimationActive={false}
-                fill="url(#area)"
-                dot={({ cx, cy, index, payload }) =>
-                  payload.ms != null &&
-                  (index === 59 ||
-                    (series[index - 1]?.ms == null &&
-                      series[index + 1]?.ms == null)) ? (
-                    <circle
-                      key={index}
-                      cx={cx}
-                      cy={cy}
-                      r={4}
-                      stroke="white"
-                      strokeWidth={1.5}
-                      fill="#2563eb"
-                    />
-                  ) : (
-                    <g key={index} />
-                  )
+                content={<ChartTip />}
+                cursor={
+                  isLine
+                    ? { stroke: "#8fb2fe", strokeDasharray: "3 3" }
+                    : { fill: "var(--hover)" }
                 }
               />
-            </AreaChart>
+              {isLine ? (
+                <Area
+                  type="monotone"
+                  dataKey="ms"
+                  name="Réponse"
+                  unit=" ms"
+                  stroke="var(--primary)"
+                  fill="url(#areaFill)"
+                  strokeWidth={2.5}
+                  isAnimationActive={false}
+                  dot={(p) =>
+                    p.payload.ms != null &&
+                    (p.index === data.length - 1 ||
+                      (data[p.index - 1]?.ms == null &&
+                        data[p.index + 1]?.ms == null)) ? (
+                      <circle
+                        key={p.index}
+                        cx={p.cx}
+                        cy={p.cy}
+                        r={4}
+                        fill="var(--primary)"
+                        stroke="var(--card)"
+                        strokeWidth={1.5}
+                      />
+                    ) : (
+                      <g key={p.index} />
+                    )
+                  }
+                />
+              ) : isChecks ? (
+                <>
+                  <Bar
+                    dataKey="success"
+                    name="Réussis"
+                    stackId="total"
+                    fill={tone.up}
+                    isAnimationActive={false}
+                  />
+                  <Bar
+                    dataKey="failures"
+                    name="Échecs"
+                    stackId="total"
+                    fill={tone.down}
+                    minPointSize={(value) => (value > 0 ? 2 : 0)}
+                    isAnimationActive={false}
+                  />
+                </>
+              ) : (
+                <Bar
+                  dataKey="incidents"
+                  name="Nouveaux incidents"
+                  fill="#fa8962"
+                  radius={[4, 4, 0, 0]}
+                  isAnimationActive={false}
+                />
+              )}
+            </Graph>
           </ResponsiveContainer>
         )}
       </div>
-    </article>
-  );
-}
-
-function History({ services, series }) {
-  return (
-    <article className="card panel history">
-      <h2>Historique de disponibilité</h2>
-      <div className="bars">
-        {services.map((s) => (
-          <div key={s.id} className="barrow">
-            <span title={s.name} className="truncate">
-              {s.name
-                .replace(/^Service (de )?/, "")
-                .replace(/^Plateforme /, "")
-                .replace("universitaire", "univ.")}
-            </span>
-            <div className="flex gap-[2px]">
-              {s.bars.map((status, i) => (
-                <i
-                  key={i}
-                  className={status}
-                  title={
-                    s.name +
-                    " · " +
-                    shortTime(series[i].time) +
-                    " · " +
-                    statusNames[status]
-                  }
-                />
-              ))}
-            </div>
-            <b>{pct(s.window_uptime)}</b>
-          </div>
-        ))}
-        {!services.length && <Empty />}
-      </div>
-      <div className="legend">
-        {["up", "slow", "down", "empty"].map((k) => (
-          <span key={k}>
-            <i className={k} />
-            {statusNames[k]}
-          </span>
-        ))}
-      </div>
-    </article>
-  );
-}
-
-function Section({ title, onClick, children }) {
-  return (
-    <section className="card overflow-hidden">
-      <div className="panel-heading">
-        <h2>{title}</h2>
-        <button className="link" onClick={onClick}>
-          Voir tout <ArrowRight size={15} />
-        </button>
-      </div>
-      {children}
+      {!isLine && (
+        <div className="legend">
+          {isChecks ? (
+            <>
+              <i className="up" />
+              {(d.checks - d.failed).toLocaleString("fr-FR")} réussis
+              <i className="down" />
+              {d.failed} échecs
+            </>
+          ) : (
+            <>
+              <i className="slow" />
+              Ouvertures par intervalle
+            </>
+          )}
+        </div>
+      )}
     </section>
   );
 }
 
-export default function Dashboard({ data: d, go, hours, onService }) {
-  const online = d.services.filter((s) =>
-    ["up", "slow"].includes(s.status),
-  ).length;
-  const available = d.uptime != null;
+function Distribution({ d }) {
+  const items = Object.entries(tone).map(([key, color]) => ({
+    key,
+    color,
+    name: statusNames[key],
+    value: d.services.filter((s) => s.status === key).length,
+  }));
+  const [hover, setHover] = useState(null);
+  return (
+    <section className="card panel distribution">
+      <div className="panel-head">
+        <h2>État des services</h2>
+        <a
+          className="link"
+          href="#monitoring"
+          aria-label="Afficher les services"
+        >
+          <ArrowRight />
+        </a>
+      </div>
+      {d.total ? (
+        <div className="split">
+          <div className="wheel">
+            <ResponsiveContainer
+              width="100%"
+              height="100%"
+              initialDimension={{ width: 150, height: 150 }}
+            >
+              <PieChart>
+                <Pie
+                  data={items.filter((x) => x.value)}
+                  dataKey="value"
+                  innerRadius="73%"
+                  outerRadius="97%"
+                  startAngle={90}
+                  endAngle={-270}
+                  paddingAngle={2}
+                  cornerRadius={4}
+                  stroke="none"
+                  isAnimationActive={false}
+                  onMouseEnter={(r) => setHover(r.payload)}
+                  onMouseLeave={() => setHover(null)}
+                >
+                  {items
+                    .filter((x) => x.value)
+                    .map((x) => (
+                      <Cell key={x.key} fill={x.color} />
+                    ))}
+                </Pie>
+              </PieChart>
+            </ResponsiveContainer>
+            <div>
+              <strong>{hover?.value ?? d.total}</strong>
+              <small>{hover?.name || "Services"}</small>
+            </div>
+          </div>
+          <div className="distribution-key">
+            {items.map((x) => (
+              <a
+                key={x.key}
+                href={"#monitoring/" + x.key}
+                onMouseEnter={() => setHover(x)}
+                onMouseLeave={() => setHover(null)}
+              >
+                <i className={x.key} />
+                {x.name}
+                <b>{x.value}</b>
+              </a>
+            ))}
+          </div>
+        </div>
+      ) : (
+        <Empty>Aucun service enregistré.</Empty>
+      )}
+    </section>
+  );
+}
+
+export function Bars({ s, d, mini = false }) {
+  const [tip, setTip] = useState(null);
+  const width = (d.time - d.start) / s.bars.length;
+  return (
+    <div
+      className={"uptime " + (mini ? "mini" : "")}
+      aria-label={"Historique de " + s.name}
+      tabIndex="0"
+      onMouseLeave={() => setTip(null)}
+      onBlur={() => setTip(null)}
+      onKeyDown={(e) => {
+        if (["ArrowLeft", "ArrowRight"].includes(e.key))
+          setTip(
+            Math.max(
+              0,
+              Math.min(
+                s.bars.length - 1,
+                (tip ?? s.bars.length) + (e.key === "ArrowLeft" ? -1 : 1),
+              ),
+            ),
+          );
+        if (e.key === "Escape") setTip(null);
+      }}
+    >
+      {s.bars.map((k, i) => (
+        <i
+          className={k}
+          key={i}
+          onMouseEnter={() => setTip(i)}
+          onClick={() => setTip(i)}
+        />
+      ))}
+      <i
+        className={"current-bar " + s.status}
+        title={"État actuel · " + statusNames[s.status]}
+        onMouseEnter={() => setTip(null)}
+      />
+      {tip != null && (
+        <span
+          role="tooltip"
+          style={{
+            left: Math.min(72, Math.max(28, (tip / s.bars.length) * 100)) + "%",
+          }}
+        >
+          {date(d.start + (tip + 1) * width)} · {statusNames[s.bars[tip]]}
+        </span>
+      )}
+    </div>
+  );
+}
+export function BarLegend() {
+  return (
+    <div className="legend">
+      {["up", "slow", "down", "empty"].map((k) => (
+        <span key={k}>
+          <i className={k} />
+          {statusNames[k]}
+        </span>
+      ))}
+    </div>
+  );
+}
+export function History({ d, publicView = false }) {
+  return (
+    <section className="card panel history">
+      <div className="panel-head">
+        <h2>Historique de disponibilité</h2>
+        {publicView ? (
+          <span className="muted">30 jours</span>
+        ) : (
+          <a className="link" href="#monitoring">
+            Tout voir <ArrowRight />
+          </a>
+        )}
+      </div>
+      {d.services.map((s, i) => (
+        <div className="history-row" key={i}>
+          {publicView ? <span>{s.name}</span> : <ServiceLink s={s} />}
+          <Bars s={s} d={d} />
+          <b>{pct(s.window_uptime)}</b>
+        </div>
+      ))}
+      {!d.services.length && <Empty>Aucun service à afficher.</Empty>}
+      <BarLegend />
+    </section>
+  );
+}
+export function Recent({ events, compact = false }) {
+  return (
+    <div className="events">
+      {events.slice(0, compact ? 10 : 5).map((e) => (
+        <a className="event" key={e.id} href={"#incidents/" + e.id}>
+          <span className={"tint " + (e.end ? "green" : "red")}>
+            {e.end ? <CheckCircle2 /> : <TriangleAlert />}
+          </span>
+          <span className="min-w-0">
+            <b>{e.name}</b>
+            <small>
+              {e.end
+                ? "Résolu en " + duration(e.duration)
+                : "En cours depuis " + duration(e.duration)}
+            </small>
+          </span>
+          <time title={date(e.start)}>
+            {Date.now() - e.start > 86400000
+              ? tick(e.start, true)
+              : shortTime(e.start)}
+          </time>
+        </a>
+      ))}
+      {!events.length && <Empty>Aucun incident sur cette période.</Empty>}
+    </div>
+  );
+}
+export default function Dashboard() {
+  const { d } = useApp();
   return (
     <>
-      <div className="metrics">
-        <Metric
-          label="Disponibilité globale"
-          value={available ? pct(d.uptime).split(" ")[0] : "—"}
-          unit={available ? " %" : ""}
-          icon={Activity}
-          color="green"
-          values={d.series.map((r) => r.uptime)}
-          note={
-            hours === 1
-              ? "Sur la dernière heure"
-              : "Sur les " + hours + " dernières heures"
-          }
-        />
-        <Metric
-          label="Services surveillés"
-          value={d.total}
-          icon={Server}
-          color="blue"
-          values={d.series.map((r) => (r.active ? r.online : null))}
-          note={
-            <>
-              <b className="text-emerald-600">{online} en ligne</b> sur{" "}
-              {d.total} services
-            </>
-          }
-        />
-        <Metric
-          label="Temps de réponse moyen"
-          value={d.average ?? "—"}
-          unit={d.average != null ? " ms" : ""}
-          icon={Clock3}
-          color="violet"
-          values={d.series.map((r) => r.ms)}
-          note="Dernières mesures"
-        />
-        <Metric
-          label="Incidents"
-          value={d.incident_count}
-          icon={AlertTriangle}
-          color="orange"
-          values={d.series.map((r) => r.failures)}
-          note={
-            <>
-              <b className={d.open ? "text-red-500" : ""}>{d.open} en cours</b>{" "}
-              · {d.incident_count - d.open} résolu
-              {d.incident_count - d.open !== 1 ? "s" : ""}
-            </>
-          }
-        />
+      <Metrics d={d} />
+      <div className="board">
+        <TimeChart d={d} />
+        <Distribution d={d} />
       </div>
-      <div className="graphs">
-        <ResponseChart series={d.series} />
-        <History services={d.services} series={d.series} />
-      </div>
-      <div className="lower">
-        <Section title="État des services" onClick={() => go("monitoring")}>
-          <div className="overflow-x-auto">
-            <table>
-              <thead>
-                <tr>
-                  <th>Service</th>
-                  <th>Statut</th>
-                  <th>Réponse</th>
-                  <th>Disponibilité</th>
-                </tr>
-              </thead>
-              <tbody>
-                {d.services.map((s) => (
-                  <tr key={s.id}>
-                    <td>
-                      <button className="service" onClick={() => onService(s)}>
-                        <ServiceIcon service={s} />
-                        {s.name}
-                      </button>
-                    </td>
-                    <td>
-                      <Badge status={s.status} />
-                    </td>
-                    <td>{ms(s.ms)}</td>
-                    <td>{pct(s.window_uptime)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+      <div className="board">
+        <History d={d} />
+        <section className="card panel">
+          <div className="panel-head">
+            <h2>Incidents récents</h2>
+            <a className="link" href="#incidents">
+              Tout voir <ArrowRight />
+            </a>
           </div>
-          {!d.total && (
-            <Empty>Ajoutez une cible dans Surveillance pour commencer.</Empty>
-          )}
-        </Section>
-        <Section title="Incidents récents" onClick={() => go("incidents")}>
-          {d.recent.slice(0, 3).map((row) => (
-            <button
-              className="event"
-              key={row.id}
-              onClick={() => go("incidents")}
-            >
-              <span className={"iconbox " + (row.end ? "green" : "red")}>
-                {row.end ? (
-                  <CheckCircle2 size={17} />
-                ) : (
-                  <CircleAlert size={17} />
-                )}
-              </span>
-              <span className="min-w-0">
-                <b className="truncate block">{row.name}</b>
-                <span className="block text-xs text-slate-500 mt-1">
-                  {row.end
-                    ? "Résolu en " + duration(row.duration)
-                    : "Indisponible depuis " + duration(row.duration)}
-                </span>
-              </span>
-              <span className="ml-auto text-xs text-slate-500 shrink-0">
-                {shortTime(row.start)}
-              </span>
-            </button>
-          ))}
-          {!d.recent.length && <Empty>Aucun incident sur cette période.</Empty>}
-        </Section>
+          <Recent events={d.recent} />
+        </section>
+      </div>
+      <div className="two">
+        <TimeChart d={d} type="checks" />
+        <TimeChart d={d} type="incidents" />
       </div>
     </>
   );

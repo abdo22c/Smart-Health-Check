@@ -6,3 +6,5 @@ pydantic==2.14.4
 python-dotenv==1.2.4
 SQLAlchemy==2.0.59
 uvicorn==0.58.0
+argon2-cffi==25.1.0
+prometheus_client==0.27.0

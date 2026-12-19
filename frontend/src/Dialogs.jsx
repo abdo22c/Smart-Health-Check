@@ -1,149 +1,283 @@
 import { useState } from "react";
-import { CircleOff, Timer, CheckCircle2, LockKeyhole } from "lucide-react";
-import { Modal, Badge, date, ms, pct } from "./shared";
+import {
+  CircleOff,
+  Timer,
+  CheckCircle2,
+  FileWarning,
+  RotateCcw,
+  LockKeyhole,
+  ChevronRight,
+} from "lucide-react";
+import {
+  Modal,
+  ServiceIcon,
+  Badge,
+  date,
+  duration,
+  SearchField,
+  Empty,
+} from "./shared";
+import { useApp, matches } from "./state";
 
-const titles = {
-  add: "Ajouter un service réel",
-  edit: "Modifier le service",
-  delete: "Supprimer le service",
-  simulate: "Simulateur",
-  reset: "Réinitialiser la démo",
-  login: "Accès administrateur",
-  detail: "Détails du service",
-};
-
-export default function Dialogs({
-  modal,
-  close,
-  save,
-  config,
-  services,
-  manage,
-  error,
-  busy,
-}) {
-  const { type, item: s } = modal;
-  const [url, setURL] = useState(s?.url || "");
-  const choices = services.filter((r) => r.demo && !r.paused);
+export function Simulator({ initial }) {
+  const { d, admin, mutate, open, busy } = useApp();
+  const choices = d.services.filter((s) => s.demo && !s.paused);
   const [sid, setSid] = useState(
-    s?.id || choices.find((r) => r.status === "down")?.id || choices[0]?.id,
+    initial?.id ||
+      Number(sessionStorage.getItem("sim-service")) ||
+      choices.find((s) => s.status === "down")?.id ||
+      choices[0]?.id,
   );
-  const action = (method, path, data, msg, real = false) =>
-    save(method, path, data, msg, real);
-  const adding = type === "add";
-  const warning = error && (
-    <p role="alert" className="text-red-600 mt-3">
-      {error}
-    </p>
-  );
+  const selected = choices.find((s) => s.id === sid) || choices[0];
   return (
-    <Modal title={titles[type]} close={close}>
-      <fieldset className="space-y-4" disabled={busy}>
-        {type === "login" &&
-          (config.admin_configured ? (
-            <form
-              className="space-y-4"
-              onSubmit={(e) => {
-                e.preventDefault();
-                save("login", null, e.target.password.value);
+    <div className="stack">
+      <p className="muted">
+        Données simulées uniquement. Le scénario reste actif jusqu’au prochain
+        changement.
+      </p>
+      {selected ? (
+        <>
+          <label>
+            Service du campus
+            <select
+              value={selected.id}
+              onChange={(e) => {
+                setSid(+e.target.value);
+                sessionStorage.setItem("sim-service", e.target.value);
               }}
             >
-              <p className="muted">
-                Saisissez le mot de passe du serveur pour gérer la surveillance.
-                L’accès expire au rechargement de la page.
-              </p>
-              <label>
-                Mot de passe
-                <input
-                  autoFocus
-                  name="password"
-                  type="password"
-                  autoComplete="current-password"
-                  required
-                />
-              </label>
-              <button className="primary w-full">
-                <LockKeyhole />
-                Se connecter
+              {choices.map((s) => (
+                <option key={s.id} value={s.id}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="between">
+            <span>État actuel</span>
+            <Badge status={selected.status} />
+          </div>
+          <fieldset className="scenarios" disabled={!admin || busy}>
+            {[
+              [
+                "down",
+                "Simuler une panne",
+                CircleOff,
+                "red",
+                "Service indisponible · 503",
+              ],
+              [
+                "slow",
+                "Simuler une latence élevée",
+                Timer,
+                "orange",
+                "Temps de réponse au-dessus du seuil",
+              ],
+              [
+                "http500",
+                "Simuler une erreur HTTP 500",
+                FileWarning,
+                "violet",
+                "Erreur interne du serveur",
+              ],
+              [
+                "restore",
+                "Rétablir le service",
+                CheckCircle2,
+                "green",
+                "Réponse normale · 200",
+              ],
+            ].map(([k, title, Icon, color, desc]) => (
+              <button
+                key={k}
+                className="scenario"
+                onClick={() =>
+                  mutate(
+                    "post",
+                    "/demo",
+                    { service_id: selected.id, action: k },
+                    selected.name + " · " + desc,
+                    false,
+                    k === "restore" ? "up" : k === "slow" ? "slow" : "down",
+                  )
+                }
+              >
+                <span className={"tint " + color}>
+                  <Icon />
+                </span>
+                <span>
+                  {title}
+                  <small>{desc}</small>
+                </span>
+                <ChevronRight size={15} />
               </button>
-            </form>
-          ) : (
-            <div className="space-y-3">
-              <b>Mode lecture seule</b>
-              <p className="muted">
-                Pour activer les commandes, définissez ADMIN_PASSWORD dans le
-                fichier .env puis redémarrez le serveur. Sous Windows, le
-                lanceur de démonstration génère un mot de passe temporaire.
-              </p>
-              <button className="secondary" onClick={close}>
-                Compris
-              </button>
-            </div>
-          ))}
-        {type === "simulate" && (
+            ))}
+          </fieldset>
+        </>
+      ) : (
+        <Empty>
+          Reprenez la surveillance ou réinitialisez la démonstration.
+        </Empty>
+      )}
+      {admin ? (
+        <button className="link self-center" onClick={() => open("reset")}>
+          <RotateCcw />
+          Réinitialiser la démonstration
+        </button>
+      ) : (
+        <a className="primary" href="/login#demo">
+          <LockKeyhole />
+          Connexion administrateur
+        </a>
+      )}
+    </div>
+  );
+}
+
+export function Demo() {
+  const { d } = useApp();
+  return (
+    <div className="two">
+      <section className="card panel stack">
+        <h2>Simulateur du campus</h2>
+        <Simulator />
+      </section>
+      <section className="card panel stack">
+        <h2>État en direct</h2>
+        {d.services.map((s) => (
+          <a key={s.id} href={"#service/" + s.id} className="between">
+            <span className="flex items-center gap-2">
+              <ServiceIcon service={s} />
+              {s.name}
+            </span>
+            <Badge status={s.status} />
+          </a>
+        ))}
+      </section>
+    </div>
+  );
+}
+
+function Find() {
+  const { d, nav, close, open, events } = useApp();
+  const [q, set] = useState("");
+  const pages = Object.entries(nav).filter(([k, [name]]) => matches(name, q));
+  const services = d.services.filter((s) => matches(s.name + " " + s.url, q));
+  const incidents = q
+    ? events.filter((e) => matches(e.name + " " + e.error, q)).slice(0, 5)
+    : [];
+  return (
+    <div className="stack">
+      <SearchField
+        value={q}
+        onChange={set}
+        placeholder="Rechercher une page, un service, un incident"
+      />
+      <div className="finder">
+        {!!services.length && <small>Services</small>}
+        {services.map((s) => (
+          <a
+            className="between"
+            key={s.id}
+            href={"#service/" + s.id}
+            onClick={close}
+          >
+            {s.name}
+            <Badge status={s.status} />
+          </a>
+        ))}
+        {!!pages.length && <small>Navigation</small>}
+        {pages.map(([key, [name, Icon]]) => (
+          <a key={key} href={"#" + key} onClick={close}>
+            <Icon size={16} />
+            {name}
+          </a>
+        ))}
+        {!!incidents.length && <small>Incidents</small>}
+        {incidents.map((e) => (
+          <button type="button" key={e.id} onClick={() => open("incident", e)}>
+            {e.name} · {date(e.start)}
+          </button>
+        ))}
+        {!services.length && !pages.length && !incidents.length && (
+          <Empty>Aucun résultat.</Empty>
+        )}
+      </div>
+    </div>
+  );
+}
+export function Dialogs() {
+  const { modal, settings, close, mutate, busy, formError, events } = useApp();
+  const { type, item: s } = modal;
+  const [url, setURL] = useState(s?.url || "");
+  const add = type === "add";
+  const event = events.find((e) => e.id === s?.id) || s;
+  const titles = {
+    add: "Ajouter un service réel",
+    edit: "Modifier le service",
+    delete: "Supprimer le service",
+    simulate: "Simuler un événement",
+    reset: "Réinitialiser la démonstration",
+    incident: "Chronologie de l’incident",
+    search: "Recherche globale",
+  };
+  return (
+    <Modal title={titles[type]} close={close}>
+      <div className="stack">
+        {type === "search" && <Find />}
+        {type === "simulate" && <Simulator initial={s} />}
+        {type === "incident" && (
           <>
-            <p className="muted">
-              Seules les données simulées sont modifiées. Le scénario reste
-              actif jusqu’au prochain changement.
+            <div className="between">
+              <h3>{event.name}</h3>
+              <Badge status={event.status} />
+            </div>
+            <p>
+              {event.title} · Gravité{" "}
+              {event.severity === "critical" ? "critique" : "majeure"}
             </p>
-            {choices.length ? (
-              <>
-                <label>
-                  Service à simuler
-                  <select
-                    value={sid}
-                    onChange={(e) => setSid(Number(e.target.value))}
-                  >
-                    {choices.map((r) => (
-                      <option key={r.id} value={r.id}>
-                        {r.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                {[
-                  ["down", "Simuler une panne", CircleOff, "red"],
-                  ["slow", "Simuler une réponse lente", Timer, "orange"],
-                  ["restore", "Rétablir le service", CheckCircle2, "green"],
-                ].map(([key, text, Icon, color]) => (
-                  <button
-                    key={key}
-                    className="scenario"
-                    onClick={() =>
-                      action(
-                        "post",
-                        "/demo",
-                        { service_id: sid, action: key },
-                        "Simulation mise à jour",
-                      )
-                    }
-                  >
-                    <span className={"iconbox " + color}>
-                      <Icon size={18} />
-                    </span>
-                    {text}
-                  </button>
-                ))}
-              </>
-            ) : (
-              <p>
-                Reprenez la surveillance ou réinitialisez la démo dans les
-                paramètres.
-              </p>
-            )}
+            <div className="timeline">
+              <div>
+                <b>Échec détecté</b>
+                <small>{date(event.start)}</small>
+                <p>{event.error}</p>
+              </div>
+              <div>
+                <b>Incident ouvert</b>
+                <small>{date(event.start)}</small>
+              </div>
+              <div className={event.end ? "ok" : ""}>
+                <b>
+                  {event.end
+                    ? "Service rétabli"
+                    : "En attente de rétablissement"}
+                </b>
+                <small>
+                  {event.end && date(event.end) + " · "}Durée{" "}
+                  {duration(event.duration)}
+                </small>
+              </div>
+            </div>
+            <a
+              className="secondary"
+              href={"#service/" + event.service_id}
+              onClick={close}
+            >
+              Consulter le service
+            </a>
           </>
         )}
-        {(adding || type === "edit") && (
+        {(add || type === "edit") && (
           <form
-            className="space-y-4"
+            className="stack"
             onSubmit={(e) => {
               e.preventDefault();
-              action(
-                adding ? "post" : "patch",
-                adding ? "/services" : "/services/" + s.id,
+              mutate(
+                add ? "post" : "patch",
+                add ? "/services" : "/services/" + s.id,
                 { name: e.target.service.value.trim(), url },
-                adding ? "Cible ajoutée à la vue réelle" : "Service modifié",
-                adding,
+                add ? "Service ajouté à la vue réelle" : "Service modifié",
+                add,
               );
             }}
           >
@@ -167,7 +301,7 @@ export default function Dialogs({
                   onChange={(e) => setURL(e.target.value)}
                 >
                   <option value="">Choisir une adresse HTTPS</option>
-                  {config.targets.map((t) => (
+                  {settings.targets.map((t) => (
                     <option key={t} value={t}>
                       {t}
                     </option>
@@ -175,40 +309,25 @@ export default function Dialogs({
                 </select>
               </label>
             )}
-            {!adding && s.url !== url && (
-              <p className="text-red-600">
-                Changer de cible effacera l’historique de ce service.
+            {!add && s.url !== url && (
+              <p className="negative">
+                Changer de cible effacera l’historique du service.
               </p>
             )}
-            {adding && (
+            {add && (
               <p className="muted">
-                Un premier contrôle HTTP réel sera lancé immédiatement.
+                {settings.targets.length
+                  ? "Un premier contrôle HTTPS réel sera lancé immédiatement."
+                  : "Aucune cible autorisée sur le serveur."}
               </p>
             )}
             <button
-              className="primary w-full"
-              disabled={adding && !config.targets.length}
+              className="primary"
+              disabled={busy || (add && !settings.targets.length)}
             >
-              {adding ? "Ajouter et vérifier" : "Enregistrer"}
+              {add ? "Ajouter et vérifier" : "Enregistrer"}
             </button>
           </form>
-        )}
-        {type === "detail" && (
-          <>
-            <h3 className="font-semibold break-words">{s.name}</h3>
-            <Badge status={s.status} />
-            <p className="muted break-all">{s.url}</p>
-            <p>Dernier contrôle · {date(s.last)}</p>
-            <p>
-              HTTP {s.code ?? "—"} · {ms(s.ms)} · {pct(s.uptime)} de
-              disponibilité
-            </p>
-            {s.demo && !s.paused && (
-              <button className="primary" onClick={() => manage("simulate", s)}>
-                Simuler un événement
-              </button>
-            )}
-          </>
         )}
         {type === "delete" && (
           <>
@@ -218,8 +337,9 @@ export default function Dialogs({
             </p>
             <button
               className="danger"
+              disabled={busy}
               onClick={() =>
-                action("delete", "/services/" + s.id, null, "Service supprimé")
+                mutate("delete", "/services/" + s.id, null, "Service supprimé")
               }
             >
               Confirmer la suppression
@@ -229,13 +349,14 @@ export default function Dialogs({
         {type === "reset" && (
           <>
             <p>
-              Remplacer tous les services simulés par la démonstration initiale
-              ? Les contrôles réels seront conservés.
+              Remplacer les données simulées par les dix services et leurs 30
+              jours d’historique ? Les données réelles seront conservées.
             </p>
             <button
+              disabled={busy}
               className="danger"
               onClick={() =>
-                action(
+                mutate(
                   "post",
                   "/demo/reset",
                   null,
@@ -247,9 +368,13 @@ export default function Dialogs({
             </button>
           </>
         )}
-        {busy && <p className="muted">Opération en cours…</p>}
-        {warning}
-      </fieldset>
+        {busy && <small>Opération en cours…</small>}
+        {formError && (
+          <p role="alert" className="negative">
+            {formError}
+          </p>
+        )}
+      </div>
     </Modal>
   );
 }

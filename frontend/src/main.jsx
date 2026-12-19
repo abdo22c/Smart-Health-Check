@@ -1,6 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import axios from "axios";
 import {
   LayoutDashboard,
   RadioTower,
@@ -11,425 +10,732 @@ import {
   RefreshCw,
   FlaskConical,
   ChevronDown,
+  ChevronsUpDown,
   Bell,
-  CalendarDays,
-  Clock3,
-  Play,
+  Search,
   UserRound,
   ShieldCheck,
   Globe2,
   X,
   Check,
   LogOut,
+  ChartNoAxesCombined,
+  Server,
+  ArrowUpRight,
+  ArrowRight,
+  Building2,
+  LogIn,
+  CheckCheck,
+  Eye,
 } from "lucide-react";
 import "@fontsource-variable/inter/index.css";
 import "./style.css";
 import Dashboard from "./Dashboard";
-import { Monitoring, Incidents, Logs, Settings } from "./Pages";
-import Dialogs from "./Dialogs";
-import { time } from "./shared";
+import { Monitoring, Detail } from "./Services";
+import { Incidents, Logs, Settings, Reports, Infrastructure } from "./Pages";
+import { Demo, Dialogs } from "./Dialogs";
+import { time, Brand, Skeleton, date, Empty } from "./shared";
+import { Login, PublicStatus, ThemeButton } from "./Public";
+import {
+  AppState,
+  api,
+  roleNames,
+  responseError,
+  periods,
+  fullPeriods,
+} from "./state";
 
-const api = axios.create({ baseURL: "/api", timeout: 20000 });
-const nav = {
-  dashboard: ["Tableau de bord", LayoutDashboard],
-  monitoring: ["Surveillance", RadioTower],
-  incidents: ["Incidents", TriangleAlert],
-  logs: ["Journaux", ScrollText],
-  settings: ["Paramètres", Cog],
+const pages = {
+  dashboard: ["Tableau de bord", LayoutDashboard, Dashboard],
+  monitoring: ["Surveillance", RadioTower, Monitoring],
+  incidents: ["Incidents", TriangleAlert, Incidents],
+  logs: ["Journaux", ScrollText, Logs],
+  reports: ["Rapports", ChartNoAxesCombined, Reports],
+  demo: ["Démonstration", FlaskConical, Demo],
+  infrastructure: ["Infrastructure", Server, Infrastructure],
+  settings: ["Paramètres", Cog, Settings],
 };
-const route = () =>
-  Object.hasOwn(nav, location.hash.slice(1))
-    ? location.hash.slice(1)
-    : "dashboard";
+const groups = [
+  ["Supervision", ["dashboard", "monitoring", "incidents", "logs", "reports"]],
+  ["Espace de travail", ["demo", "infrastructure", "settings"]],
+];
 const defaults = { q: "", status: "", offset: 0 };
-const message = (err) =>
-  typeof err.response?.data?.detail === "string"
-    ? err.response.data.detail
-    : "Opération impossible. Vérifiez la connexion au serveur.";
+function usePreference(key, initial) {
+  const [value, set] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("shc-" + key)) ?? initial;
+    } catch {
+      return initial;
+    }
+  });
+  useEffect(() => {
+    localStorage.setItem("shc-" + key, JSON.stringify(value));
+  }, [value]);
+  return [value, set];
+}
 
-function App() {
-  const [page, setPage] = useState(route);
-  const [demo, setDemo] = useState(true);
+function Root() {
+  const [theme, setTheme] = usePreference("theme", "light");
+  const toggleTheme = () => setTheme(theme === "dark" ? "light" : "dark");
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+  }, [theme]);
+  const Page =
+    location.pathname === "/status"
+      ? PublicStatus
+      : location.pathname === "/login"
+        ? Login
+        : Workspace;
+  return <Page {...{ theme, toggleTheme }} />;
+}
+
+function Workspace({ theme, toggleTheme }) {
+  const [role, setRole] = useState(null);
+  const [hash, setHash] = useState(location.hash);
+  const [key, routeId] = hash.slice(1).split("/");
+  const admin = role === "admin",
+    guest = role === "guest";
+  const [demo, setDemo] = useState(
+    () => sessionStorage.getItem("shc-source") !== "real" || key === "demo",
+  );
+  const nav = Object.fromEntries(
+    Object.entries(pages).filter(([k]) =>
+      k === "logs"
+        ? admin
+        : k === "infrastructure"
+          ? !guest
+          : k === "demo"
+            ? demo
+            : true,
+    ),
+  );
+  const page = key === "service" || Object.hasOwn(nav, key) ? key : "dashboard";
+  const Page = page === "service" ? Detail : nav[page][2];
   const [hours, setHours] = useState(24);
-  const [snapshot, setSnapshot] = useState(null);
-  const [modal, setModal] = useState(null);
-  const [filters, setFilters] = useState(defaults);
-  const [busy, setBusy] = useState(false);
-  const [loading, setLoading] = useState(false);
-  const [error, setError] = useState("");
-  const [formError, setFormError] = useState("");
-  const [toast, setToast] = useState("");
-  const [drawer, setDrawer] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
-  const [password, setPassword] = useState("");
+  const [snap, setSnap] = useState(null);
+  const [modal, setModal] = useState(null),
+    [menu, setMenu] = useState("");
+  const [filters, setFilters] = useState(defaults),
+    [auto, setAuto] = useState(true);
+  const [busy, setBusy] = useState(false),
+    [loading, setLoading] = useState(false);
+  const [error, setError] = useState(""),
+    [formError, setFormError] = useState("");
+  const [toast, setToast] = useState(null),
+    [drawer, setDrawer] = useState(false);
+  const [collapsed, collapse] = usePreference("collapsed", false);
+  const [prefs, setPrefs] = usePreference("notifications", {
+    up: true,
+    slow: true,
+    down: true,
+  });
+  const [read, mark] = usePreference("read", { demo: 0, real: 0 });
   const seq = useRef(0),
-    timer = useRef();
-  const admin = !!password;
-  const go = (key) => {
-    location.hash = key;
-    setDrawer(false);
-  };
-  function notify(msg, failed = false) {
+    timer = useRef(),
+    last = useRef(null);
+  const { d, events = [], settings, detail, infra, logs = [] } = snap || {};
+  const range = ["dashboard", "service", "reports", "monitoring"].includes(
+    page,
+  );
+  const notify = useCallback((msg, failed = false) => {
     setToast({ msg, failed });
     clearTimeout(timer.current);
-    timer.current = setTimeout(() => setToast(""), 3000);
+    timer.current = setTimeout(() => setToast(null), 4000);
+  }, []);
+  function showMenu(name) {
+    setMenu(name === menu ? "" : name);
   }
-  function open(type, item, next) {
+  function close() {
+    if (busy) return;
+    setModal(null);
+    if (page === "incidents" && routeId) location.hash = "incidents";
+  }
+  function open(type, item) {
     setDrawer(false);
+    setMenu("");
     setFormError("");
-    setModal({ type, item, next });
+    setModal({ type, item });
   }
-  async function refresh(spin = false) {
-    const id = ++seq.current;
-    if (spin) setLoading(true);
+  async function signOut() {
+    await api.post("/logout").catch(() => {});
+    sessionStorage.removeItem("shc-session");
+    sessionStorage.removeItem("shc-source");
+    location.replace("/");
+  }
+  function switchSource() {
+    sessionStorage.setItem("shc-source", demo ? "real" : "demo");
+    setDemo(!demo);
+    setFilters(defaults);
+    setSnap(null);
+    setDrawer(false);
+    last.current = null;
+    if (["demo", "service"].includes(page) || routeId)
+      location.hash = "dashboard";
+  }
+  async function session() {
     try {
-      const [summary, settings, events, history] = await Promise.all([
-        api.get("/dashboard", {
-          params: { demo, hours: page === "dashboard" ? hours : 24 },
-        }),
-        api.get("/settings"),
-        page === "incidents"
-          ? api.get("/incidents", { params: { demo } })
-          : null,
-        page === "logs"
-          ? api.get("/logs", {
-              params: {
-                demo,
-                ...filters,
-                status: filters.status || undefined,
-                limit: 26,
-              },
-            })
-          : null,
-      ]);
-      if (seq.current === id) {
-        setSnapshot({
-          data: summary.data,
-          config: settings.data,
-          events: events?.data || [],
-          logs: history?.data || [],
-        });
-        setError("");
+      const { data } = await api.get("/session");
+      setRole(data.role);
+      if (data.role === "guest") {
+        setDemo(true);
+        sessionStorage.removeItem("shc-source");
       }
+      setError("");
     } catch (e) {
-      if (id === seq.current) setError(message(e));
-    } finally {
-      if (id === seq.current) setLoading(false);
+      if (e.response?.status === 401) {
+        sessionStorage.removeItem("shc-session");
+        location.replace("/login");
+      } else setError(responseError(e));
     }
   }
   useEffect(() => {
+    session();
     const change = () => {
-      setPage(route());
+      setToast(null);
+      setHash(location.hash);
       setFilters(defaults);
+      setDrawer(false);
+      setMenu("");
+      setModal(null);
       window.scrollTo(0, 0);
     };
+    const outside = (e) => {
+      if (!e.target.closest(".popover")) setMenu("");
+    };
+    const shortcuts = (e) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
+        e.preventDefault();
+        open("search");
+      }
+      if (e.key === "Escape") {
+        setMenu("");
+        setDrawer(false);
+      }
+    };
     window.addEventListener("hashchange", change);
-    return () => window.removeEventListener("hashchange", change);
+    window.addEventListener("pointerdown", outside);
+    window.addEventListener("keydown", shortcuts);
+    return () => {
+      window.removeEventListener("hashchange", change);
+      window.removeEventListener("pointerdown", outside);
+      window.removeEventListener("keydown", shortcuts);
+    };
   }, []);
+  const refresh = useCallback(
+    async (manual = false, silent = false) => {
+      if (!role) return;
+      const id = ++seq.current;
+      if (manual) setLoading(true);
+      try {
+        const params = { demo, hours: range ? hours : 24 };
+        const service = page === "service";
+        const [summary, config, all, one, history, system] = await Promise.all([
+          api.get("/dashboard", { params }),
+          api.get("/settings"),
+          api.get("/incidents", { params: { demo } }),
+          service
+            ? api.get("/dashboard", {
+                params: { ...params, service_id: routeId },
+              })
+            : null,
+          admin && (service || page === "logs")
+            ? api.get("/logs", {
+                params: service
+                  ? { demo, service_id: routeId, limit: 12 }
+                  : {
+                      ...filters,
+                      demo,
+                      status: filters.status || undefined,
+                      limit: 21,
+                    },
+              })
+            : null,
+          page === "infrastructure" ? api.get("/infrastructure") : null,
+        ]);
+        if (id !== seq.current) return;
+        const data = summary.data;
+        if (!silent && last.current?.demo === demo) {
+          for (const s of data.services) {
+            const old = last.current.services.find((r) => r.id === s.id);
+            if (
+              old &&
+              old.status !== s.status &&
+              prefs[s.status] &&
+              old.status !== "paused"
+            ) {
+              notify(
+                s.name +
+                  " · " +
+                  {
+                    down: "Incident détecté",
+                    up: "Service rétabli",
+                    slow: "Latence élevée",
+                  }[s.status],
+                s.status === "down",
+              );
+              break;
+            }
+          }
+        }
+        last.current = data;
+        setSnap({
+          d: data,
+          settings: config.data,
+          events: all.data,
+          detail: one?.data,
+          logs: history?.data || [],
+          infra: system?.data,
+          route: hash,
+        });
+        setError("");
+      } catch (e) {
+        if (id !== seq.current) return;
+        if (e.response?.status === 401) {
+          sessionStorage.removeItem("shc-session");
+          location.replace("/login");
+        } else setError(responseError(e));
+      } finally {
+        if (id === seq.current) setLoading(false);
+      }
+    },
+    [role, demo, hours, hash, filters, prefs],
+  );
   useEffect(() => {
     refresh();
-    const polling = setInterval(() => refresh(), 10000);
+    const interval =
+      (page !== "logs" || auto) && setInterval(() => refresh(), 10000);
     return () => {
-      clearInterval(polling);
+      clearInterval(interval);
       seq.current++;
     };
-  }, [demo, page, hours, filters]);
-  function switchMode(value) {
-    setDrawer(false);
-    setDemo(value);
-    setFilters(defaults);
-    setSnapshot(null);
-  }
-  function manage(type, item, token = password) {
-    if (type === "logout") {
-      setPassword("");
-      notify("Déconnexion réussie");
-      return;
+  }, [refresh, auto]);
+  useEffect(() => {
+    if (page === "incidents" && routeId && snap?.route === hash) {
+      const item = events.find((e) => e.id === +routeId);
+      if (item) open("incident", item);
     }
-    if (!token)
-      return open("login", null, type === "login" ? null : { type, item });
-    if (type === "interval")
-      return save(
-        "put",
-        "/settings",
-        { interval: item },
-        "Intervalle mis à jour",
-        false,
-        token,
-      );
-    if (type === "pause")
-      return save(
-        "patch",
-        "/services/" + item.id,
-        { paused: !item.paused },
-        item.paused ? "Surveillance reprise" : "Surveillance en pause",
-        false,
-        token,
-      );
-    if (type === "check")
-      return save(
-        "post",
-        "/checks/" + item.id,
-        null,
-        "Vérification terminée",
-        false,
-        token,
-      );
-    open(type, item);
-  }
-  async function save(method, url, data, msg, real = false, token = password) {
-    const login = method === "login";
+  }, [hash, snap?.route]);
+  async function mutate(method, url, data, msg, real = false, kind) {
+    if (busy) return;
     setBusy(true);
     setFormError("");
     try {
-      await api.request({
-        method: login ? "post" : method,
-        url: login ? "/admin" : url,
-        data: login ? null : data,
-        headers: { Authorization: "Bearer " + (login ? data : token) },
-      });
+      const r = await api.request({ method, url, data });
       setModal(null);
-      if (login) {
-        setPassword(data);
-        if (modal.next) {
-          const { type, item } = modal.next;
-          return await manage(type, item, data);
-        } else notify("Accès administrateur activé");
-      } else {
-        notify(msg);
-        if (real && demo) switchMode(false);
-        else {
-          if (method === "delete" || url === "/demo/reset")
-            setFilters(defaults);
-          await refresh();
-        }
-      }
+      if (!kind || prefs[kind]) notify(msg, kind === "down" || kind === "slow");
+      if (real && demo) switchSource();
+      else if (real) location.hash = "service/" + r.data.id;
+      else if (
+        page === "service" &&
+        (method === "delete" ||
+          url === "/demo/reset" ||
+          (r.data.id && r.data.id !== +routeId))
+      )
+        location.hash = "monitoring";
+      else if (url === "/demo/reset" && page === "logs") setFilters(defaults);
+      else await refresh(false, true);
     } catch (e) {
-      if (e.response?.status === 401) setPassword("");
-      if (modal) setFormError(message(e));
-      else notify(message(e), true);
+      if (e.response?.status === 401) signOut();
+      else if (modal) setFormError(responseError(e));
+      else notify(responseError(e), true);
     } finally {
       setBusy(false);
     }
   }
-  const { data: d, config, events, logs } = snapshot || {};
-  const modeIcon = demo ? <FlaskConical /> : <Globe2 />;
+  const RoleIcon = admin ? ShieldCheck : guest ? UserRound : Eye;
+  const source = demo ? "demo" : "real";
+  const notifications = events
+    .flatMap((e) => [
+      {
+        t: e.start,
+        title: e.name,
+        type: "down",
+        info: "Incident ouvert",
+        id: e.id,
+      },
+      ...(e.end
+        ? [
+            {
+              t: e.end,
+              title: e.name,
+              type: "up",
+              info: "Service rétabli",
+              id: e.id,
+            },
+          ]
+        : []),
+    ])
+    .concat(
+      (d?.services || [])
+        .filter((s) => s.status === "slow")
+        .map((s) => ({
+          t: s.last,
+          title: s.name,
+          type: "slow",
+          info: "Latence élevée",
+          sid: s.id,
+        })),
+    )
+    .filter((e) => prefs[e.type])
+    .sort((a, b) => b.t - a.t)
+    .slice(0, 10);
+  const unread = notifications.some((e) => e.t > read[source]);
+  const context = {
+    role,
+    admin,
+    guest,
+    demo,
+    d,
+    detail,
+    events,
+    logs,
+    infra,
+    settings,
+    filters,
+    setFilters,
+    auto,
+    setAuto,
+    routeId,
+    hours,
+    theme,
+    toggleTheme,
+    prefs,
+    setPrefs,
+    modal,
+    open,
+    close,
+    mutate,
+    formError,
+    busy,
+    notify,
+    nav,
+  };
   const toggle = () =>
-    window.innerWidth < 1000 ? setDrawer(!drawer) : setCollapsed(!collapsed);
+    window.innerWidth < 1040 ? setDrawer(!drawer) : collapse(!collapsed);
+  const name = page === "service" ? "Fiche service" : nav[page][0];
+  const live = !!d && !error && (page !== "logs" || auto);
   return (
-    <div className={(drawer ? "drawer " : "") + (collapsed ? "collapsed" : "")}>
-      {drawer && (
-        <button
-          className="overlay"
-          aria-label="Fermer le menu"
-          onClick={() => setDrawer(false)}
-        />
-      )}
-      <aside>
-        <div className="brand">
-          <img src="/logo.svg" width="35" alt="" />
-          Smart Health Check
+    <AppState.Provider value={context}>
+      <div
+        className={(drawer ? "drawer " : "") + (collapsed ? "collapsed" : "")}
+      >
+        {drawer && (
           <button
-            className="icon mobile ml-auto"
-            aria-label="Fermer le menu latéral"
+            aria-label="Fermer le menu"
+            className="overlay"
             onClick={toggle}
-          >
-            <X />
-          </button>
-        </div>
-        <nav>
-          <div className="caption">MENU PRINCIPAL</div>
-          {Object.entries(nav).map(([key, [label, Icon]]) => (
+          />
+        )}
+        <aside>
+          <Brand />
+          <div className="popover switch">
             <button
-              key={key}
-              className={page === key ? "active" : ""}
-              onClick={() => go(key)}
-              aria-current={page === key ? "page" : undefined}
-            >
-              <Icon />
-              {label}
-              {key === "incidents" && !!d?.open && (
-                <span className="count">{d.open}</span>
-              )}
-            </button>
-          ))}
-        </nav>
-        <div className="mt-auto">
-          {demo ? (
-            <section className="demo-card">
-              <h3>
-                <FlaskConical size={18} />
-                Mode démo
-              </h3>
-              <p>Testez une panne ou un ralentissement sans risque.</p>
-              <button
-                className="secondary w-full"
-                disabled={!d}
-                onClick={() => manage("simulate")}
-              >
-                <Play size={15} />
-                Simulateur
-              </button>
-            </section>
-          ) : (
-            <section className="demo-card">
-              <h3>
-                <Globe2 size={18} />
-                Mode réel
-              </h3>
-              <p>Contrôles HTTPS sur les cibles autorisées.</p>
-              <button
-                className="secondary w-full"
-                onClick={() => switchMode(true)}
-              >
-                Retour à la démo
-              </button>
-            </section>
-          )}
-          <div className="version">
-            <span>
-              <i className={error ? "down" : "up"} />
-              {error
-                ? "Connexion perdue"
-                : d
-                  ? "Système en ligne"
-                  : "Connexion…"}
-            </span>
-            <span>{config && "v" + config.version}</span>
-          </div>
-        </div>
-      </aside>
-      <div className="workspace">
-        <header>
-          <button className="icon" aria-label="Menu" onClick={toggle}>
-            <PanelLeft size={20} />
-          </button>
-          <div className="divider" />
-          <span className="crumb">Supervision</span>
-          <span className="crumb text-slate-300">/</span>
-          <span className="crumb font-medium text-slate-800">
-            {nav[page][0]}
-          </span>
-          <div className="flex-1" />
-          <label className={"source " + (demo ? "blue" : "teal")}>
-            {modeIcon}
-            {demo ? "Données simulées" : "Données réelles"}
-            <ChevronDown />
-            <select
+              onClick={() => showMenu("source")}
               aria-label="Source des données"
-              value={String(demo)}
-              onChange={(e) => switchMode(e.target.value === "true")}
             >
-              <option value="true">Données simulées</option>
-              <option value="false">Données réelles</option>
-            </select>
-          </label>
-          <button
-            className="icon relative"
-            aria-label="Afficher les incidents"
-            onClick={() => go("incidents")}
-          >
-            <Bell size={20} />
-            {!!d?.open && <i className="notification" />}
-          </button>
-          <div className="divider" />
-          <button
-            className="account"
-            disabled={!d}
-            onClick={() => manage(admin ? "logout" : "login")}
-            title={admin ? "Se déconnecter" : "Accès administrateur"}
-          >
-            <span>
-              {admin ? <ShieldCheck size={19} /> : <UserRound size={18} />}
-            </span>
-            <b>{admin ? "Admin" : "Visiteur"}</b>
-            {admin ? <LogOut size={15} /> : <ChevronDown size={15} />}
-          </button>
-        </header>
-        <main>
-          <div className="heading">
-            <div>
-              <h1>{nav[page][0]}</h1>
-              <p>
-                <Clock3 size={14} />
-                Dernière actualisation à {d ? time(d.time) : "—"}
-              </p>
-            </div>
-            <div className="flex items-center gap-3">
-              {page === "dashboard" && (
-                <label className="secondary period">
-                  <CalendarDays />
-                  {hours === 1 ? "Dernière heure" : hours + " dernières heures"}
-                  <ChevronDown />
-                  <select
-                    aria-label="Période"
-                    value={hours}
-                    onChange={(e) => setHours(Number(e.target.value))}
-                  >
-                    {[1, 6, 24].map((v) => (
-                      <option key={v} value={v}>
-                        {v === 1 ? "Dernière heure" : v + " dernières heures"}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+              <span className="tint blue">
+                {demo ? <Building2 /> : <Globe2 />}
+              </span>
+              <span className="navtext">
+                {demo ? "Campus démo" : "Supervision réelle"}
+                <small>{demo ? "Données simulées" : "Données réelles"}</small>
+              </span>
+              <ChevronsUpDown className="navtext ml-auto" size={15} />
+            </button>
+            {menu === "source" && (
+              <div className="popup">
+                <b>Source des données</b>
+                <small>
+                  {demo
+                    ? "Mesures simulées du campus fictif."
+                    : "Contrôles HTTPS sur les cibles autorisées."}
+                </small>
+                {guest ? (
+                  <a href="/login">
+                    Se connecter <LogIn />
+                  </a>
+                ) : (
+                  <button onClick={switchSource}>
+                    {demo ? "Voir les mesures réelles" : "Retour à la démo"}
+                    <ArrowRight />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+          <nav>
+            {groups.map(([group, keys]) => (
+              <div key={group}>
+                <small className="navtext">{group}</small>
+                {keys
+                  .filter((k) => nav[k])
+                  .map((k) => {
+                    const [label, Icon] = nav[k];
+                    return (
+                      <a
+                        key={k}
+                        title={label}
+                        href={"#" + k}
+                        onClick={() => setDrawer(false)}
+                        aria-current={
+                          k === page ||
+                          (k === "monitoring" && page === "service")
+                            ? "page"
+                            : undefined
+                        }
+                      >
+                        <Icon />
+                        <span className="navtext">{label}</span>
+                        {k === "incidents" && !!d?.open && (
+                          <b className="count navtext">{d.open}</b>
+                        )}
+                      </a>
+                    );
+                  })}
+              </div>
+            ))}
+          </nav>
+          <div className="aside-bottom">
+            <a
+              href={"/status" + (demo ? "" : "?source=real")}
+              title="Page de statut"
+            >
+              <Globe2 />
+              <span className="navtext">Page de statut</span>
+              <ArrowUpRight size={15} className="navtext ml-auto" />
+            </a>
+            <div className="side-profile">
+              <span className="avatar">
+                <RoleIcon />
+              </span>
+              <div className="navtext">
+                <b>{roleNames[role] || "Connexion"}</b>
+                <small>
+                  {guest
+                    ? "Lecture seule"
+                    : admin
+                      ? "Accès complet"
+                      : "Consultation"}
+                </small>
+              </div>
+              {guest ? (
+                <a href="/login" className="icon navtext" title="Se connecter">
+                  <LogIn />
+                </a>
+              ) : (
+                <button
+                  className="icon navtext"
+                  title="Déconnexion"
+                  onClick={signOut}
+                >
+                  <LogOut />
+                </button>
               )}
-              <button
-                className="primary"
-                disabled={loading}
-                onClick={() => refresh(true)}
-              >
-                <RefreshCw className={loading ? "animate-spin" : ""} />
-                Actualiser
-              </button>
             </div>
           </div>
-          {error && (
-            <p role="alert" className="p-4 bg-red-50 text-red-600 rounded-xl">
-              {error}
-            </p>
-          )}
-          {d && (
-            <>
-              {page === "dashboard" && (
-                <Dashboard
-                  data={d}
-                  go={go}
-                  hours={hours}
-                  onService={(s) => open("detail", s)}
-                />
+        </aside>
+        <div className="workspace">
+          <header>
+            <button className="icon" onClick={toggle} aria-label="Menu">
+              <PanelLeft />
+            </button>
+            <span className="divider" />
+            <b className="header-name">{name}</b>
+            <div className="flex-1" />
+            <button
+              className="global"
+              disabled={!d}
+              onClick={() => open("search")}
+              aria-label="Recherche globale"
+            >
+              <Search />
+              <span>Rechercher…</span>
+              <kbd>Ctrl K</kbd>
+            </button>
+            <span className={"live " + (live ? "" : "idle")}>
+              <i />
+              {live
+                ? "En direct"
+                : error
+                  ? "Hors ligne"
+                  : !d
+                    ? "Connexion"
+                    : "En pause"}
+            </span>
+            <ThemeButton {...{ theme, toggleTheme }} />
+            <div className="popover">
+              <button
+                className="icon"
+                aria-label="Notifications"
+                onClick={() => showMenu("bell")}
+              >
+                <Bell />
+                {unread && <i className="dot" />}
+              </button>
+              {menu === "bell" && (
+                <div className="popup notices">
+                  <div className="between">
+                    <h2>Notifications</h2>
+                    <button
+                      className="icon"
+                      title="Tout marquer comme lu"
+                      onClick={() => mark({ ...read, [source]: Date.now() })}
+                    >
+                      <CheckCheck />
+                    </button>
+                  </div>
+                  {!notifications.length && <Empty>Aucune notification</Empty>}
+                  {notifications.map((e, i) => (
+                    <button
+                      key={i}
+                      onClick={() => {
+                        mark({
+                          ...read,
+                          [source]: Math.max(read[source], e.t),
+                        });
+                        if (e.sid) {
+                          setMenu("");
+                          location.hash = "service/" + e.sid;
+                        } else
+                          open(
+                            "incident",
+                            events.find((x) => x.id === e.id),
+                          );
+                      }}
+                    >
+                      <i className={e.type} />
+                      <span>
+                        {e.title}
+                        <small>
+                          {e.info} · {date(e.t)}
+                        </small>
+                      </span>
+                    </button>
+                  ))}
+                </div>
               )}
-              {page === "monitoring" && (
-                <Monitoring services={d.services} {...{ open, manage, demo }} />
+            </div>
+            <div className="popover">
+              <button
+                className="avatar"
+                aria-label="Profil"
+                onClick={() => showMenu("account")}
+              >
+                <RoleIcon />
+              </button>
+              {menu === "account" && (
+                <div className="popup">
+                  <b>{roleNames[role]}</b>
+                  <a href="#settings" onClick={() => setMenu("")}>
+                    <Cog />
+                    Préférences
+                  </a>
+                  {guest ? (
+                    <a href="/login">
+                      <LogIn />
+                      Se connecter
+                    </a>
+                  ) : (
+                    <button onClick={signOut}>
+                      <LogOut />
+                      Se déconnecter
+                    </button>
+                  )}
+                </div>
               )}
-              {page === "incidents" && <Incidents events={events} />}
-              {page === "logs" && <Logs {...{ logs, filters, setFilters }} />}
-              {page === "settings" && (
-                <Settings {...{ config, manage, admin }} />
-              )}
-              {modal && (
-                <Dialogs
-                  key={modal.type}
-                  {...{ modal, save, manage, config, busy }}
-                  error={formError}
-                  services={d.services}
-                  close={() => {
-                    if (!busy) setModal(null);
-                  }}
-                />
-              )}
-            </>
-          )}
-        </main>
-      </div>
-      {toast && (
-        <div className="toast" role="status">
-          {toast.failed ? <TriangleAlert size={17} /> : <Check size={17} />}
-          {toast.msg}
+            </div>
+          </header>
+          <main>
+            <div className="heading">
+              <div>
+                <h1>
+                  {page === "dashboard"
+                    ? "Vue d’ensemble"
+                    : page === "service"
+                      ? detail?.services[0]?.name || name
+                      : name}
+                </h1>
+                <p>
+                  <span
+                    className={"source-label " + (demo ? "violet" : "green")}
+                  >
+                    {demo ? <FlaskConical /> : <Globe2 />}
+                    {demo ? "Données simulées" : "Données réelles"}
+                  </span>
+                  <span className="muted">
+                    {d ? "Actualisé à " + time(d.time) : "Chargement…"}
+                  </span>
+                </p>
+              </div>
+              <div className="toolbar">
+                {range && (
+                  <div className="segmented">
+                    {Object.entries(periods).map(([v, label]) => (
+                      <button
+                        key={v}
+                        title={fullPeriods[v]}
+                        aria-pressed={hours === +v}
+                        onClick={() => setHours(+v)}
+                      >
+                        {label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                <button
+                  className="secondary refresh"
+                  disabled={loading}
+                  title="Actualiser"
+                  aria-label="Actualiser"
+                  onClick={() => (role ? refresh(true) : session())}
+                >
+                  <RefreshCw className={loading ? "animate-spin" : ""} />
+                </button>
+                {demo && page === "dashboard" && (
+                  <button
+                    className="primary"
+                    disabled={!d}
+                    onClick={() =>
+                      admin ? open("simulate") : (location.hash = "demo")
+                    }
+                  >
+                    <FlaskConical />
+                    Simuler
+                  </button>
+                )}
+              </div>
+            </div>
+            {error && (
+              <div className="alert" role="alert">
+                <TriangleAlert />
+                {error}
+                <button
+                  className="link"
+                  onClick={() => (role ? refresh(true) : session())}
+                >
+                  Réessayer
+                </button>
+              </div>
+            )}
+            {snap?.route === hash ? (
+              <Page key={hash + source} />
+            ) : (
+              !error && <Skeleton />
+            )}
+            {modal && d && <Dialogs key={modal.type} />}
+          </main>
         </div>
-      )}
-    </div>
+        {toast && (
+          <div className="toast" role="status">
+            {toast.failed ? <TriangleAlert size={18} /> : <Check size={18} />}
+            {toast.msg}
+            <button aria-label="Masquer" onClick={() => setToast(null)}>
+              <X size={16} />
+            </button>
+          </div>
+        )}
+      </div>
+    </AppState.Provider>
   );
 }
-
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(<Root />);

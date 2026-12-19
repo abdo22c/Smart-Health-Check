@@ -51,3 +51,25 @@ class Incident(Base):
     start: Mapped[int]
     end: Mapped[int | None]
     error: Mapped[str]
+
+
+class Preferences(Base):
+    """Separated from v1 settings to upgrade old volumes without altering tables."""
+
+    __tablename__ = "preferences"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    timeout: Mapped[int] = mapped_column(default=5)
+    threshold: Mapped[int] = mapped_column(default=1000)
+
+
+class Archive(Base):
+    """One time bucket per service, counts by latency retain weighted percentiles."""
+
+    __tablename__ = "archives"
+    service_id: Mapped[int] = mapped_column(
+        ForeignKey("services.id", ondelete="CASCADE"), primary_key=True
+    )
+    time: Mapped[int] = mapped_column(primary_key=True)
+    failed: Mapped[int]
+    slow: Mapped[int]
+    distribution: Mapped[str]

@@ -1,132 +1,155 @@
 # Smart Health Check
 
-Tableau de bord de supervision pour une soutenance de master DevOps. Un seul conteneur sert l’interface française et l’API. Cinq services simulés fonctionnent même sans réseau après installation. Les contrôles HTTPS réels sont séparés et nécessitent l’ajout d’une cible approuvée.
+Plateforme de supervision en français pour une soutenance de master DevOps. Un seul conteneur sert React et FastAPI. Le campus fictif propose **10 services et 30 jours d’historique simulé**. Après installation, la démonstration fonctionne sans Internet. Les contrôles HTTPS réels utilisent une liste distincte de cibles publiques autorisées.
 
-## Lancer la démonstration sous Windows
+## Démarrage avec Docker
 
-1. Installez [Python 3.12](https://www.python.org/downloads/windows/) avec le lanceur `py` et [Node.js 24](https://nodejs.org/) avec npm. Rouvrez le terminal après installation.
-2. Extrayez l’archive dans un dossier accessible en écriture. Ouvrez le dossier qui contient ce fichier et double-cliquez sur **demo-windows.cmd**. Le premier démarrage télécharge les dépendances, puis Vite compile React.
-3. Gardez la console ouverte. Copiez le mot de passe temporaire affiché. Ouvrez [le tableau de bord](http://127.0.0.1:8000), cliquez sur **Visiteur** et saisissez ce mot de passe. Le lanceur limite le serveur à cet ordinateur et génère un nouveau mot de passe à chaque lancement.
-4. Arrêtez avec Ctrl+C. La base locale reste dans `data/monitor.db`. Pour repartir avec les exemples d’origine, utilisez **Paramètres → Réinitialiser la démo**.
+Installez [Git](https://git-scm.com/) et [Docker Desktop](https://docs.docker.com/desktop/setup/install/windows-install/) avec le moteur Linux et WSL 2 sous Windows. Démarrez Docker Desktop. Depuis PowerShell ou un terminal, exécutez les commandes suivantes.
 
-Pour une soutenance hors connexion, effectuez un premier démarrage avec Internet avant le cours et conservez les dossiers de dépendances. Les polices, les icônes et les graphiques sont fournis par le build. Si vous changez les dépendances, refaites l’installation manuelle.
+```sh
+git clone https://github.com/abdo22c/Smart-Health-Check.git
+cd Smart-Health-Check
+docker compose up --build
+```
 
-### Installation manuelle dans PowerShell
+Ouvrez [le tableau de bord](http://127.0.0.1:8000), [la page publique](http://127.0.0.1:8000/status) ou [Swagger](http://127.0.0.1:8000/docs). Au premier lancement, laissez quelques secondes à SQLite pour initialiser le campus. Le mode invité est en lecture seule. **Pour déclencher les pannes, activez le rôle administrateur** comme indiqué ci-dessous.
 
-Depuis la racine du projet, lancez les commandes suivantes. L’activation du virtualenv est facultative.
+### Activer les comptes
+
+1. Depuis la racine, copiez `.env.example` dans `.env` une seule fois. Sous PowerShell, utilisez `if (!(Test-Path .env)) { Copy-Item .env.example .env }`.
+2. Pour une présentation locale, renseignez `ADMIN_PASSWORD` et, si nécessaire, `OBSERVER_PASSWORD` avec deux mots de passe longs, distincts et aléatoires. Aucun compte n’a de mot de passe par défaut.
+3. Relancez avec `docker compose up -d --build --force-recreate`. Ouvrez [Connexion](http://127.0.0.1:8000/login), choisissez le rôle, puis entrez son mot de passe.
+
+Pour conserver uniquement les empreintes Argon2id, lancez `docker compose run --rm --no-deps smart-health-check python -m backend.password` après la construction de l’image. Saisissez 12 à 256 caractères. Copiez la sortie **avec les apostrophes** après `ADMIN_PASSWORD_HASH=` dans `.env` afin de conserver les caractères dollar. Videz `ADMIN_PASSWORD`. Pour l’autre compte, répétez avec `OBSERVER_PASSWORD_HASH`. Les empreintes ont priorité. Recréez le conteneur. En dehors de Compose, injectez l’empreinte brute sans apostrophes via un gestionnaire de secrets.
+
+| Accès | Droits |
+| --- | --- |
+| Invité | Consulter le campus fictif et ses rapports. Consulter les informations publiées sur /status. |
+| Observateur | Consulter aussi les services réels, les incidents, les rapports et l’infrastructure. |
+| Administrateur | Accès complet aux journaux, aux réglages, aux scénarios et à la gestion des services. |
+
+Un rôle sans secret est désactivé. Le serveur vérifie les autorisations et limite les tentatives de connexion. Les sessions expirent après huit heures ou au redémarrage. Le navigateur conserve un jeton opaque dans l’onglet. Utilisez HTTPS hors de la machine locale. Gardez les secrets, la base et les fichiers `.env` hors du dépôt.
+
+### Commandes utiles
+
+```sh
+docker compose ps
+docker compose logs -f
+docker compose down
+docker compose up -d
+```
+
+Compose publie le port 8000 sur la boucle locale. Le volume nommé `monitoring` conserve SQLite après `down`. L’option `down -v` efface les données. L’image écoute sur `0.0.0.0:8000` avec l’UID 10001 et un seul processus Uvicorn. Pour tester l’image seule, libérez le port puis exécutez les commandes suivantes avec un volume séparé.
+
+```sh
+docker build -t smart-health-check:local .
+docker run --rm -p 127.0.0.1:8000:8000 -v shc-data:/data smart-health-check:local
+```
+
+## Windows sans Docker
+
+Installez [Python 3.12](https://www.python.org/downloads/windows/) avec le lanceur py et [Node.js 24](https://nodejs.org/) avec npm. Clonez le dépôt ou extrayez l’archive. Double-cliquez sur **demo-windows.cmd**. Gardez la console ouverte et copiez le mot de passe temporaire dans [Connexion](http://127.0.0.1:8000/login) avec le rôle **Administrateur**. Ce lanceur local génère un nouveau mot de passe à chaque exécution et remplace la configuration administrateur uniquement dans ce processus. Ctrl+C arrête le serveur.
+
+Pour installer manuellement les dépendances ou mettre à jour une ancienne copie, utilisez PowerShell à la racine du projet.
 
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r backend\requirements-dev.txt
-Copy-Item .env.example .env
 npm.cmd --prefix frontend ci
 npm.cmd --prefix frontend run build
-.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --workers 1
+.\.venv\Scripts\python.exe -m backend.local_demo
 ```
 
-Copiez l’exemple une seule fois pour conserver vos modifications. Par défaut cette installation est en lecture seule. Pour activer les actions, définissez `ADMIN_PASSWORD` dans `.env` puis redémarrez le processus. Générez par exemple une valeur aléatoire avec `py -3.12 -c "import secrets; print(secrets.token_urlsafe(32))"`. Utilisez une valeur ASCII sans espaces. Ne l’ajoutez jamais au dépôt.
+Pour utiliser les comptes de `.env`, remplacez la dernière ligne par `.\.venv\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8000 --workers 1`. Pour développer React, lancez aussi `npm.cmd --prefix frontend run dev` dans un second terminal. Le proxy de Vite transmet les requêtes à FastAPI. Relancez le build pour mettre à jour le site servi sur le port 8000.
 
-Pendant le développement, conservez le backend sur le port 8000 et lancez `npm.cmd --prefix frontend run dev` dans un second terminal. Ouvrez l’adresse donnée par Vite. Le proxy transmet les appels relatifs au backend. Pour servir une interface mise à jour sur le port 8000, relancez le build et redémarrez FastAPI.
+## Scénario de soutenance en trois minutes
 
-## Démonstration en deux minutes
+1. Connectez-vous en administrateur. Dans **Campus démo**, montrez les six indicateurs, les cinq graphiques et les bandes de disponibilité. Comparez 1 h, 24 h, 7 j et 30 j. Le paiement démarre en panne et la plateforme des examens est lente.
+2. Dans **Simuler**, rétablissez le paiement. Sélectionnez **API étudiants**, simulez une latence élevée et montrez l’état orange. Déclenchez ensuite une erreur HTTP 500. Le service passe au rouge, une notification apparaît et un incident s’ouvre.
+3. Dans **Surveillance**, relancez une vérification puis ouvrez la chronologie dans **Incidents**. Le même incident reste ouvert. Dans **Démonstration**, rétablissez l’API. Montrez la durée calculée et le retour au vert.
+4. Filtrez les **Journaux**, ouvrez un contrôle et exportez le CSV. Dans **Rapports**, comparez les services et imprimez le bilan. Montrez [la page publique](http://127.0.0.1:8000/status) et **Infrastructure**.
+5. **Réinitialiser la démonstration** recrée les dix services fictifs et leur historique. Cette opération conserve les réglages et toutes les données réelles. Faites une répétition après installation avant de passer hors ligne.
 
-1. Dans **Données simulées**, montrez les cinq services et le paiement en panne. Les exemples couvrent près de 24 h avec une mesure toutes les cinq minutes avant le démarrage.
-2. Ouvrez **Simulateur**, sélectionnez **Service de paiement**, puis **Rétablir le service**. Les cinq services passent en ligne. L’incident affiche sa durée et son heure de clôture.
-3. Sélectionnez **API étudiants** et déclenchez **Simuler une réponse lente**. Le dernier point de la courbe monte et le statut devient orange. Le service répond toujours.
-4. Déclenchez **Simuler une panne** sur cette API. Dans **Surveillance**, lancez une vérification manuelle. Ouvrez **Incidents** et constatez qu’un seul incident reste ouvert pour cette panne.
-5. Rétablissez l’API. Dans **Journaux**, cherchez « API » et filtrez sur **Hors ligne** pour retrouver les codes 503.
-6. Choisissez **30 secondes** dans **Paramètres** pour observer une nouvelle mesure automatique. Revenez ensuite à 60 secondes. La réinitialisation de la démo conserve cet intervalle et toutes les données réelles.
+## Surveillance réelle et confidentialité
 
-Avec accès Internet, ouvrez **Surveillance → Ajouter un service**, nommez la cible et choisissez une adresse autorisée. Le premier GET est immédiat et l’interface passe sur **Données réelles**. Le sélecteur du bandeau supérieur permet de revenir aux simulations. Ajouter un service réel active sa surveillance, même quand la vue simulée est affichée.
+Dans **Surveillance → Ajouter un service**, choisissez une cible autorisée. Le premier contrôle est immédiat. Le sélecteur du menu latéral permet de changer de source. Les contrôles continuent même si personne ne consulte le tableau de bord. La simulation n’effectue aucune requête externe.
 
-## Docker
-
-Installez [Docker Desktop pour Windows](https://docs.docker.com/desktop/setup/install/windows-install/) avec le moteur Linux et WSL 2. Lancez Docker Desktop et vérifiez `docker version` et `docker compose version`.
-
-```powershell
-# Depuis la racine. Ignorez la copie si .env existe déjà.
-if (!(Test-Path .env)) { Copy-Item .env.example .env }
-# Facultatif : définissez ADMIN_PASSWORD dans .env avant le démarrage.
-docker compose up -d --build
-docker compose ps
-docker compose logs -f
-```
-
-Ouvrez [l’application](http://127.0.0.1:8000) et [le contrôle de santé](http://127.0.0.1:8000/health). Ctrl+C quitte le suivi des journaux. `docker compose down` arrête le service en conservant le volume. Après modification de `.env`, relancez `docker compose up -d --force-recreate`.
-
-Pour exécuter directement l’image, arrêtez d’abord Compose pour libérer le port.
-
-```powershell
-docker build -t smart-health-check:local .
-docker run --rm --name smart-health-check -p 127.0.0.1:8000:8000 --env-file .env -e DATABASE_PATH=/data/monitor.db -v shc-data:/data smart-health-check:local
-```
-
-Le conteneur s’exécute avec un utilisateur non privilégié. Le répertoire de la base doit être accessible en écriture à l’UID 10001. Compose utilise son propre volume nommé, distinct de celui de la commande directe.
-
-## Configuration et comportement
-
-| Variable | Valeur par défaut | Usage |
-| --- | --- | --- |
-| `ADMIN_PASSWORD` | vide | Les requêtes de modification sont refusées si la valeur est vide. |
-| `DATABASE_PATH` | `data/monitor.db` en local, `/data/monitor.db` dans l’image | Chemin du fichier SQLite. Dans Compose, modifiez aussi le montage si vous déplacez la base. |
-| `APPROVED_TARGETS` | `https://example.com/,https://www.iana.org/` | Liste exacte, séparée par des virgules. Une valeur vide désactive les nouvelles cibles réelles. |
-
-Choisissez des URL publiques que vous êtes autorisé à surveiller. Acceptez uniquement des adresses sans secret, car les URL, les journaux et les paramètres de lecture sont publics. L’API vérifie l’appartenance exacte à la liste avant chaque contrôle. Elle accepte HTTPS sur le port standard et exclut les identifiants dans l’URL, les paramètres de requête et les fragments. Elle valide toutes les adresses DNS, rejette les réseaux privés, locaux et de métadonnées, puis utilise une IP validée en conservant le nom TLS et l’en-tête Host. Toutes les redirections sont rejetées. Aucun proxy d’environnement n’est utilisé. Un retrait de la liste empêche les requêtes ultérieures vers cette cible. Redémarrez après chaque modification de configuration.
-
-Le navigateur conserve le mot de passe en mémoire jusqu’à la déconnexion ou au rechargement de la page. Les actions utilisent l’en-tête `Authorization: Bearer <mot-de-passe>`. Déployez uniquement en HTTPS en dehors de la machine locale. Les scénarios et la remise à zéro sont soumis aux mêmes contrôles que la gestion des services.
-
-### D’où viennent les chiffres ?
-
-- **Disponibilité** = contrôles HTTP 2xx réussis ÷ contrôles enregistrés × 100. Les réponses lentes comptent comme disponibles. Le tableau de bord utilise la période choisie, la page Surveillance les 500 dernières mesures au maximum.
-- **Temps de réponse** = temps écoulé jusqu’aux en-têtes HTTP, DNS et TLS compris. Le délai total maximal est de cinq secondes. Un succès à partir de 1 000 ms devient orange. Le KPI est la moyenne des dernières mesures des services actifs sur la période, erreurs comprises.
-- **Historique** = 60 intervalles. La courbe indique la moyenne par intervalle. Les barres indiquent le pire état observé. Le dernier point et la dernière barre reflètent les mesures les plus récentes pour suivre la simulation en direct. Le gris désigne une absence de mesure.
-- **Incidents** = incidents ayant chevauché la période. Une erreur ouvre un incident, les erreurs suivantes le laissent ouvert et le premier succès le clôture. Une contrainte unique SQLite empêche deux incidents ouverts pour le même service.
-- Le planificateur contrôle les services actifs toutes les 60 secondes par défaut. La pause conserve l’historique et laisse les incidents ouverts. La reprise déclenche un contrôle. Le navigateur relit les données toutes les dix secondes et après une action. **Actualiser** relit les résultats. Le bouton radio de **Surveillance** lance un contrôle individuel.
-- Un changement d’URL recrée le service et efface son historique. Un changement de nom le conserve. La suppression d’un service supprime ses contrôles et ses incidents.
-
-## API et tests
-
-[Swagger UI](http://127.0.0.1:8000/docs) et [OpenAPI JSON](http://127.0.0.1:8000/openapi.json) sont générés par FastAPI. Dans Swagger, utilisez **Authorize** avec le mot de passe seul. Les lectures acceptant `demo` affichent les exemples par défaut. Passez `demo=false` pour les données réelles.
-
-| Chemin | Méthode et rôle |
+| Variable | Comportement |
 | --- | --- |
-| `/health`, `/version` | GET, état du serveur et version |
-| `/api/admin` | POST, vérifier le mot de passe |
-| `/api/dashboard` | GET, résumé avec `hours=1`, `6` ou `24` |
-| `/api/services`, `/api/services/{sid}` | GET et POST sur la collection, PATCH et DELETE par identifiant |
-| `/api/checks/{sid}` | POST, vérification manuelle |
-| `/api/checks`, `/api/logs` | GET, même historique filtrable par `service_id`, `q`, `status`, `limit`, `offset` |
-| `/api/incidents` | GET, historique des interruptions et durées |
-| `/api/settings` | GET et PUT, par exemple `{"interval":30}` |
-| `/api/demo`, `/api/demo/reset` | GET des scénarios, POST avec `service_id` et `action` parmi `down`, `slow`, `restore`, POST sur reset pour réinitialiser |
+| `APPROVED_TARGETS` | URL exactes séparées par des virgules. Par défaut, https://example.com/ et https://www.iana.org/ sont sélectionnables. Une liste vide désactive les cibles. |
+| `PUBLIC_TARGETS` | Sous-ensemble publiable sur [/status?source=real](http://127.0.0.1:8000/status?source=real), vide par défaut. Vérifiez aussi les noms affichés avant publication. |
+| `DATABASE_PATH` | Fichier local `data/monitor.db`. Compose impose `/data/monitor.db` dans le volume. Adaptez le chemin et le montage ensemble. |
+| `GIT_COMMIT`, `DEPLOYED_AT` | Révision et date facultatives. La CI intègre le SHA au build. Laissez la date vide si elle est inconnue. |
 
-Les dates de l’API sont en millisecondes Unix UTC. L’interface affiche l’heure locale. Exécutez les tests après l’installation manuelle.
+Utilisez seulement des URL que vous avez le droit de contrôler. La sonde vérifie la liste à chaque GET, accepte HTTPS sur le port standard sans identifiants, paramètres ni fragments, valide toutes les réponses DNS et bloque les adresses locales, privées ou de métadonnées. Elle se connecte à une IP validée en conservant le nom TLS et Host. Elle refuse les redirections et ignore les proxys d’environnement. Redémarrez après avoir changé les variables. Changer la cible ou supprimer un service supprime son historique associé.
+
+La page publique diffuse uniquement les noms, états, disponibilités, périodes et incidents résumés. Elle ne transmet aucune URL de sonde, erreur détaillée ou ligne de journal. Le tableau de bord interroge le serveur toutes les 10 secondes et la page publique toutes les 15 secondes. Le thème et les préférences de notification sont locaux au navigateur.
+
+## Comprendre les mesures
+
+- **Fréquence** — APScheduler lance une seule tâche toutes les 60 secondes par défaut. Les paramètres acceptent 30, 60 ou 300 secondes. Le délai maximal vaut 5 s par défaut, réglable de 1 à 15 s. Le seuil de lenteur vaut 1 000 ms, réglable de 300 à 10 000 ms sous le délai maximal.
+- **Disponibilité** — chaque HTTP 2xx compte comme un succès, y compris une réponse lente. La disponibilité globale est la moyenne des disponibilités des services mesurés. Le taux de réussite pondère chaque contrôle de façon égale. Ces valeurs peuvent coïncider.
+- **Latence** — temps mesuré jusqu’aux en-têtes de réponse ou à l’échec. Le P95 est le premier temps qui couvre au moins 95 % des mesures triées. Les bandes montrent le pire état de chaque période. Le gris indique une absence de mesure.
+- **Incidents** — un échec ouvre un incident et le premier succès le clôt. Un index unique empêche deux incidents ouverts par service. Une erreur 500 devient critique après cinq minutes. Les autres interruptions sont critiques immédiatement. Le MTTR est la durée moyenne des incidents résolus. Les interruptions simultanées de services distincts s’additionnent.
+- **Historique** — les 500 derniers contrôles détaillés de chaque service restent consultables. Les contrôles plus anciens alimentent des histogrammes de 30 minutes pendant environ 30 jours. Les limites de période sont donc approximatives pour les archives. Les incidents résolus sont purgés après 30 jours. Les comparaisons dépendent de l’historique disponible.
+- **Campus** — les archives synthétiques représentent 30 jours par service avec des variations horaires, des pics et des pannes. Le premier démarrage initialise la base automatiquement. Une migration depuis la première version conserve les services réels et complète le campus. Sauvegardez le fichier SQLite à l’arrêt avant une mise à jour.
+
+## Structure et API
+
+| Emplacement | Responsabilité |
+| --- | --- |
+| [frontend/src](frontend/src) | React, Vite, Tailwind CSS, Axios, Recharts, Lucide et police Inter locale. Les pages partagent la session, les préférences et les composants. |
+| [backend/main.py](backend/main.py), [auth.py](backend/auth.py) | Routes FastAPI, validation, sessions, autorisations et tâche planifiée. |
+| [probes.py](backend/probes.py), [monitor.py](backend/monitor.py) | HTTPX, écritures des contrôles, transitions d’incidents et rétention. |
+| [models.py](backend/models.py), [analytics.py](backend/analytics.py), [demo.py](backend/demo.py) | SQLAlchemy, SQLite, indicateurs, rapports et génération du campus. |
+| [operations.py](backend/operations.py), [ops](ops) | Sondes d’exploitation, métriques et exemple de collecte. |
+| [backend/tests](backend/tests), [tests](tests), [CI](.github/workflows/ci.yml) | Tests de l’API, du navigateur et de l’image. |
+
+[Swagger](http://127.0.0.1:8000/docs) décrit les schémas. Pour les routes protégées, utilisez `POST /api/login` avec les champs `role` (`admin` ou `observer`) et `password`. Copiez le champ `token` dans **Authorize**. Déconnectez-vous avec `POST /api/logout`.
+
+| Routes | Fonction |
+| --- | --- |
+| `/api/dashboard?demo=true&hours=24`, `/api/incidents` | Indicateurs, graphiques, détails par service via `service_id` sur le tableau de bord et historique des incidents. |
+| `/api/services`, `/api/services/{sid}`, `/api/checks/{sid}` | Liste, création, modification, pause, suppression et contrôle manuel. |
+| `/api/logs`, `/api/checks` | Journaux réservés à l’administrateur avec filtres et pagination. |
+| `/api/settings`, `/api/session`, `/api/infrastructure` | Configuration, rôle et état du processus. |
+| `/api/demo`, `/api/demo/reset`, `/api/status` | Scénarios, remise à zéro et données publiques filtrées. |
+| `/health`, `/ready`, `/version`, `/metrics` | Vie du serveur, base et planificateur disponibles, version et métriques Prometheus. |
+
+## Tests et publication GitHub
+
+Après le build local, exécutez les tests depuis la racine.
 
 ```powershell
 .\.venv\Scripts\python.exe -m pytest -q backend/tests
-npm.cmd --prefix frontend run build
+.\.venv\Scripts\python.exe -m pip install playwright==1.62.0
+.\.venv\Scripts\python.exe -m playwright install chromium
+.\.venv\Scripts\python.exe tests/browser_smoke.py
 ```
 
-Les tests utilisent une base temporaire et des réponses réseau contrôlées. Ils couvrent les droits, les incidents, la rétention, le planificateur, la persistance des réglages et les restrictions réseau.
+Le test Chromium démarre un serveur temporaire avec une base isolée et deux secrets aléatoires. Il parcourt les rôles, les scénarios, les filtres, les exports, les thèmes et plusieurs tailles d’écran. Il tente aussi un contrôle de example.com et accepte un état indisponible si le réseau est bloqué.
 
-## Publication sur GitHub
+Pour contribuer, clonez le dépôt, créez une branche avec `git switch -c ma-fonctionnalite`, ajoutez uniquement les fichiers voulus puis exécutez `git commit -m "Ma modification"` et `git push -u origin ma-fonctionnalite`. Ouvrez une pull request vers main. Sur un fork, activez Actions et autorisez la publication de packages.
 
-Créez un dépôt vide sur GitHub ou utilisez un dépôt vide existant. Installez [Git pour Windows](https://git-scm.com/download/win). Dans le dossier extrait, remplacez les deux éléments en majuscules par les noms réels.
+Le [workflow](.github/workflows/ci.yml) teste Python, compile React, lance Chromium, construit et démarre l’image Linux AMD64 puis contrôle la persistance Compose. Un push réussi sur main publie ensuite le SHA et `latest` dans `ghcr.io/abdo22c/smart-health-check` avec le jeton intégré de GitHub Actions. Préférez un SHA pour une soutenance reproductible. Si le package est privé, authentifiez Docker auprès de GHCR avec un compte autorisé à lire les packages.
 
-```powershell
-git init -b main
-git add .
-git status
-git commit -m "Smart Health Check - demo DevOps"
-git remote add origin https://github.com/PROPRIETAIRE/DEPOT.git
-git push -u origin main
-```
+## Supervision et évolution
 
-Connectez-vous à GitHub dans la fenêtre ouverte par Git. Pour un dépôt contenant déjà des fichiers, clonez-le d’abord, créez une branche avec `git switch -c smart-health-check`, copiez le contenu du projet à la racine en vérifiant les conflits, puis poussez cette branche et ouvrez une pull request. Préservez les fichiers existants. Vérifiez que `.env`, la base et les dépendances sont absents du commit.
+[ops/prometheus.yml](ops/prometheus.yml) configure un Prometheus installé sur la même machine. Ajoutez ce serveur comme source de données Grafana. Les compteurs et histogrammes démarrent avec le processus. Les jauges consultent SQLite. Les séries de surveillance séparent les sources `demo` et `real` sans exposer les URL ni les secrets.
 
-Dans **Actions**, vérifiez les étapes de `.github/workflows/ci.yml`. Les pull requests exécutent les tests, le build Vite, le build Docker et le démarrage de contrôle. Un push réussi sur `main` publie aussi `ghcr.io/proprietaire/depot:latest` et une image identifiée par le SHA complet du commit. Les noms d’image sont en minuscules. Le workflow utilise le jeton intégré avec `packages: write`. Si un paquet du même nom existe déjà, autorisez ce dépôt à y écrire dans les paramètres du paquet. [Guide GitHub Container Registry](https://docs.github.com/en/actions/tutorials/publish-packages/publish-docker-images).
+| Panneau Grafana | PromQL |
+| --- | --- |
+| Requêtes par seconde | `sum(rate(shc_http_requests_total[5m]))` |
+| P95 HTTP en secondes | `histogram_quantile(0.95, sum by (le) (rate(shc_http_request_duration_seconds_bucket[5m])))` |
+| Contrôles et échecs | `increase(shc_monitoring_checks_total[15m])` et `increase(shc_failed_monitoring_checks_total[15m])` |
+| Services et incidents actifs | `shc_monitored_services` et `shc_active_incidents` |
+| P95 des sondes par source | `histogram_quantile(0.95, sum by (le, source) (rate(shc_monitoring_latency_seconds_bucket[15m])))` |
 
-## Azure Container Apps avec Azure for Students
+**Limites.** Conservez un seul worker et une seule réplique. SQLite et le planificateur intégré conviennent à une petite liste de cibles. Les comptes sont partagés par rôle, les sessions résident en mémoire et les notifications restent dans l’interface. Avant une exposition Internet, prévoyez des sauvegardes, un frontal HTTPS, un filtrage réseau sortant et un accès restreint à Swagger et aux métriques.
+
+**Étapes futures.** Terraform pourra gérer le réseau, la VM et le stockage. Ansible pourra configurer Docker, les secrets et la mise à jour de l’image. Sous Kubernetes, privilégiez une réplique avec stratégie Recreate, un volume persistant inscriptible sur /data, des Secrets et les sondes /health et /ready sur 8000. Avant toute réplication, migrez vers PostgreSQL, externalisez les sessions et confiez les contrôles à un planificateur unique séparé. Le dépôt ne crée aucune infrastructure cloud.
+
+## Déploiement facultatif sur Azure Container Apps avec Azure for Students
 
 Ces étapes créent des ressources facturables sur vos crédits. Vérifiez l’abonnement, la région autorisée et les crédits disponibles dans le portail. Utilisez un groupe réservé au projet. Une réplique active en permanence consomme des ressources, même sans visiteur.
 
@@ -144,7 +167,7 @@ $rg = "rg-smart-health-demo"
 $region = "francecentral"
 $envName = "env-smart-health"
 $app = "smart-health-check"
-$image = "ghcr.io/proprietaire/depot:SHA_DU_COMMIT"
+$image = "ghcr.io/abdo22c/smart-health-check:SHA_DU_COMMIT"
 az group create --name $rg --location $region
 az containerapp env create --name $envName --resource-group $rg --location $region
 az containerapp create --name $app --resource-group $rg --environment $envName `
@@ -163,11 +186,3 @@ Start-Process "https://$fqdn"
 **Données et coûts.** Le disque local du conteneur est éphémère. Un remplacement de conteneur ou une nouvelle révision peut recréer les exemples et perdre les mesures réelles. Faites une répétition après le déploiement. Conservez les résultats importants ailleurs. Après la présentation, supprimez uniquement le groupe de ressources dédié si vous n’en avez plus besoin, via le portail Azure. Vérifiez son contenu avant la suppression.
 
 Documentation Microsoft sur la [création avec Azure CLI](https://learn.microsoft.com/cli/azure/containerapp#az-containerapp-create), les [répliques](https://learn.microsoft.com/azure/container-apps/scale-app) et le [stockage](https://learn.microsoft.com/azure/container-apps/storage-mounts).
-
-## Organisation et limites connues
-
-- `backend/main.py` branche les routes et APScheduler. `models.py` décrit les tables, `monitor.py` calcule les indicateurs et `probes.py` gère le réseau. Les composants React sont dans `frontend/src`. Vite, Tailwind CSS, Recharts, Lucide et Axios composent le client.
-- Utilisez un seul worker Uvicorn et une seule réplique. Chaque processus démarrerait son propre planificateur. Cette version convient à une petite liste de services.
-- À 60 secondes, 500 mesures couvrent environ 8 h 20 par service après remplacement des exemples. Les vérifications manuelles réduisent cette durée. Les incidents sont conservés séparément jusqu’à suppression du service ou réinitialisation de la démo.
-- Il s’agit d’un contrôle de disponibilité HTTP depuis un seul emplacement. Le corps des réponses et les parcours utilisateurs ne sont pas testés. Un réseau imposant un proxy peut bloquer les contrôles. Les graphiques ne créent aucune mesure pendant l’arrêt du programme.
-- Le mot de passe partagé convient à une démonstration limitée. Il n’y a ni comptes individuels, ni limitation des tentatives, ni alertes externes. Utilisez uniquement des données publiques. L’interface Swagger peut nécessiter Internet pour ses ressources externes.

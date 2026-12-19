@@ -1,12 +1,20 @@
 services:
   smart-health-check:
-    build: .
+    build:
+      context: .
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-}
     ports:
       - "127.0.0.1:8000:8000"
     environment:
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      OBSERVER_PASSWORD: ${OBSERVER_PASSWORD:-}
+      ADMIN_PASSWORD_HASH: ${ADMIN_PASSWORD_HASH:-}
+      OBSERVER_PASSWORD_HASH: ${OBSERVER_PASSWORD_HASH:-}
       APPROVED_TARGETS: ${APPROVED_TARGETS-https://example.com/,https://www.iana.org/}
+      PUBLIC_TARGETS: ${PUBLIC_TARGETS:-}
       DATABASE_PATH: /data/monitor.db
+      DEPLOYED_AT: ${DEPLOYED_AT:-}
     volumes:
       - monitoring:/data
 volumes:
