@@ -1,0 +1,13 @@
+services:
+  smart-health-check:
+    build: .
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      APPROVED_TARGETS: ${APPROVED_TARGETS-https://example.com/,https://www.iana.org/}
+      DATABASE_PATH: /data/monitor.db
+    volumes:
+      - monitoring:/data
+volumes:
+  monitoring:

@@ -1,0 +1,8 @@
+APScheduler==3.11.3
+fastapi==0.168.3
+httpcore==1.0.9
+httpx==0.28.1
+pydantic==2.14.4
+python-dotenv==1.2.4
+SQLAlchemy==2.0.59
+uvicorn==0.58.0
